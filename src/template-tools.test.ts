@@ -246,6 +246,66 @@ test("container_template_load creates a named container in an existing workspace
   }
 });
 
+test("container_template_load forces the workspace project mount for a named container", async () => {
+  const t = await harness({
+    containers: [{ name: "default" }],
+    template: `version: 1
+kind: dsh-podman/container-template
+spec:
+  image: alpine
+  mounts:
+    - {kind: volume, volume: cache, destination: /cache, mode: read_write}
+`,
+  });
+  try {
+    await toolHandlers.container_template_load(
+      t.resolver,
+      { template: "web.yml", container: "web" },
+      await exec(t.project),
+    );
+    const start = t.calls.find(([method]) => method === "startContainer");
+    assert.deepEqual(start?.[1].mounts, [{
+      projectName: "app",
+      kind: "MOUNT_KIND_PROJECT",
+      mode: "MOUNT_MODE_READ_WRITE",
+    }, {
+      projectName: "",
+      kind: "MOUNT_KIND_VOLUME",
+      mode: "MOUNT_MODE_READ_WRITE",
+      destination: "/cache",
+      volume: "cache",
+    }]);
+  } finally {
+    await cleanup(t);
+  }
+});
+
+test("container_template_load adds the workspace project mount when the template has none", async () => {
+  const t = await harness({
+    workspaceExists: false,
+    template: `version: 1
+kind: dsh-podman/container-template
+spec:
+  image: alpine
+`,
+  });
+  try {
+    await toolHandlers.container_template_load(
+      t.resolver,
+      { template: "web" },
+      await exec(t.project),
+    );
+    const create = t.calls.find(([method]) => method === "createWorkspace");
+    assert.deepEqual(create?.[1].mounts, [{
+      projectName: "app",
+      kind: "MOUNT_KIND_PROJECT",
+      mode: "MOUNT_MODE_READ_WRITE",
+    }]);
+  } finally {
+    await cleanup(t);
+  }
+});
+
 test("container_template_load replaces an existing container in place", async () => {
   const t = await harness({
     containers: [{ containerName: "default", imageId: "ubuntu" }],

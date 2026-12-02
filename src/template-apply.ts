@@ -18,6 +18,7 @@
 import {
   type ContainerTemplate,
   templateMountInputs,
+  withForcedProjectMount,
 } from "./container-template.js";
 import { mergeDefaultEnv } from "./container-env.js";
 import { grpc } from "./grpc/runtime-client.js";
@@ -60,9 +61,10 @@ export async function applyContainerTemplate(
 ): Promise<TemplateApplyResult> {
   const { template } = options;
   const projectsRoot = resolver.getConfig().projectsRoot;
-  const mounts = templateMountInputs(template, options.projectName).map(
-    (mount) => mountInputToProto(mount, projectsRoot),
-  );
+  const mounts = withForcedProjectMount(
+    templateMountInputs(template),
+    options.projectName,
+  ).map((mount) => mountInputToProto(mount, projectsRoot));
   const payload: Record<string, unknown> = {
     workspaceSlug: options.workspaceSlug,
     imageId: options.imageId,

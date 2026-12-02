@@ -577,6 +577,71 @@ test("apply create keeps the declared project mount mode and publishes ports", a
   }
 });
 
+test("apply adds the workspace project mount when the template has none", async () => {
+  const t = await harness({ workspaceExists: false });
+  try {
+    await writeFile(
+      join(t.project, ".dsh-podman", "plain.yml"),
+      `version: 1
+kind: dsh-podman/container-template
+spec:
+  image: alpine
+`,
+    );
+    await runTemplateRequest(t.resolver, t.registry, {
+      op: "apply",
+      workspace: WORKSPACE_ID,
+      name: "plain",
+    });
+    const create = t.calls.find(([method]) => method === "createWorkspace");
+    assert.deepEqual(create?.[1].mounts, [{
+      projectName: "app",
+      kind: "MOUNT_KIND_PROJECT",
+      mode: "MOUNT_MODE_READ_WRITE",
+    }]);
+  } finally {
+    await cleanup(t);
+  }
+});
+
+test("apply forces the workspace project mount on a named container", async () => {
+  const t = await harness({
+    containers: [{ name: "default" }, { name: "dev" }],
+  });
+  try {
+    await writeFile(
+      join(t.project, ".dsh-podman", "plain.yml"),
+      `version: 1
+kind: dsh-podman/container-template
+spec:
+  image: alpine
+  mounts:
+    - {kind: volume, volume: cache, destination: /cache, mode: read_write}
+`,
+    );
+    await runTemplateRequest(t.resolver, t.registry, {
+      op: "apply",
+      workspace: WORKSPACE_ID,
+      name: "plain",
+      container: "dev",
+    });
+    const start = t.calls.find(([method]) => method === "startContainer");
+    assert.deepEqual(start?.[1].mounts, [{
+      projectName: "app",
+      kind: "MOUNT_KIND_PROJECT",
+      mode: "MOUNT_MODE_READ_WRITE",
+    }, {
+      projectName: "",
+      kind: "MOUNT_KIND_VOLUME",
+      mode: "MOUNT_MODE_READ_WRITE",
+      destination: "/cache",
+      volume: "cache",
+    }]);
+  } finally {
+    await cleanup(t);
+  }
+});
+
 test("publishing a replace's ports never removes, creates or writes", async () => {
   const t = await harness({
     containers: [{ name: "default" }, { name: "dev" }],

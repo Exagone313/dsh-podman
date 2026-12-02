@@ -1402,14 +1402,12 @@ export interface TemplateMountInput {
 
 // templateMountInputs converts a template's mounts to that shared shape. Project
 // and volume mounts keep their mode, secret mounts carry no mode, and tmpfs
-// mounts are read-write. Passing the workspace project forces that one project
-// mount first, keeping the mode the template declared for it and defaulting to
-// read-write only when the template does not list it.
+// mounts are read-write. Every load then forces the workspace project mount with
+// withForcedProjectMount, whatever container it targets.
 export function templateMountInputs(
   template: ContainerTemplate,
-  workspaceProject?: string,
 ): TemplateMountInput[] {
-  const mounts = template.spec.mounts.map((mount): TemplateMountInput => {
+  return template.spec.mounts.map((mount): TemplateMountInput => {
     switch (mount.kind) {
       case "project":
         return mountInput("project", mount.project, "", mount.mode);
@@ -1427,8 +1425,6 @@ export function templateMountInputs(
         return mountInput("tmpfs", "", mount.destination, "read_write");
     }
   });
-  if (workspaceProject === undefined) return mounts;
-  return withForcedProjectMount(mounts, workspaceProject);
 }
 
 function mountInput(
@@ -1448,10 +1444,11 @@ function mountInput(
 }
 
 // withForcedProjectMount makes the workspace's own project mount the first mount,
-// silently replacing any same-project entry the template carried. It is the mount
-// a loaded template cannot remove: the container's project directory is what
-// every tool operates on. The template still chooses the mount's mode when it
-// declares it; a template that omits the mount gets the read-write default.
+// silently replacing any same-project entry the template carried. Every loaded
+// template stages it whatever container it targets: the container's project
+// directory is what every tool operates on. The template still chooses the
+// mount's mode when it declares it; a template that omits the mount gets the
+// read-write default.
 export function withForcedProjectMount(
   mounts: readonly TemplateMountInput[],
   workspaceProject: string,

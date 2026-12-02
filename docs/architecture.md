@@ -242,13 +242,14 @@ template whose packages are all base built-ins names the base image instead and
 builds nothing, and a template image no longer needed is removed once nothing
 references it. Loading a template creates a container through
 `CreateWorkspace`/`StartContainer`, always with the workspace project mount
-added read-write, and publishes its ports after the container exists — a
-publishing failure is a warning, not a failed load. Replacing an existing
-container is an edit: the popup opens the edit editor with the template's fields
-filled in (the fields it omits stay as the container currently has them, and its
-ports stay out of the editor) and the normal edit-apply path updates the
-container, so nothing is removed or recreated up front. The template's ports are
-then published through the same warning-only path.
+added first (a mode the template declares is kept, and it is read-write when
+omitted), and publishes its ports after the container exists — a publishing
+failure is a warning, not a failed load. Replacing an existing container is an
+edit: the popup opens the edit editor with the template's fields filled in (the
+fields it omits stay as the container currently has them, and its ports stay out
+of the editor) and the normal edit-apply path updates the container, so nothing
+is removed or recreated up front. The template's ports are then published
+through the same warning-only path.
 
 `image_rebuild_all` first ensures every base image (building locally or pulling
 from a public registry per `DSH_PODMAN_BASE_IMAGE_PREFIX`), then rebuilds the

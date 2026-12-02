@@ -212,6 +212,45 @@ test("the provider summarizes a develop-like template and its zero removals", as
   }
 });
 
+test("the provider forces the workspace project mount on a named target", async () => {
+  const t = await harness({
+    containers: [{
+      workspaceSlug: WORKSPACE_ID,
+      containerName: "dev",
+      mounts: [{
+        projectName: "extra",
+        kind: "MOUNT_KIND_PROJECT",
+        mode: "MOUNT_MODE_READ_ONLY",
+      }],
+      env: {},
+      secretEnv: {},
+      paths: [],
+    }],
+  });
+  try {
+    await writeFile(
+      join(t.project, ".dsh-podman", "plain.yml"),
+      `version: 1
+kind: dsh-podman/container-template
+spec:
+  image: alpine
+`,
+    );
+    const summary = await readTemplateLoadSummary(t.resolver, t.root, {
+      template: "plain",
+      container: "dev",
+      cwd: t.project,
+    });
+    assert.deepEqual(summary?.mounts, [
+      { kind: "project", source: "app", readOnly: false },
+    ]);
+    // The existing named container's unrelated project mount is replaced.
+    assert.equal(summary?.removals.mounts, 1);
+  } finally {
+    await cleanup(t);
+  }
+});
+
 test("the provider summarizes secrets, ports and a base-only image", async () => {
   const t = await harness();
   try {

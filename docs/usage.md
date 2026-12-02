@@ -181,7 +181,7 @@ managed `DSH_*` fact.
 | Tool                        | Params                           | Description                                                                                                                                                                                                                                                                                                                          |
 | --------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `container_template_export` | `container`                      | Export a container as a container-template YAML string (root base image, recursive package union minus the base's built-ins, mounts, environment, secret names, PATH additions and ports with explicit `protocol: tcp`); changes nothing                                                                                             |
-| `container_template_load` ✱ | `template`, optional `container` | Load a project template: build its image when needed, then create a container, publish its ports and report failures as warnings; the workspace project mount is added read-write, and the default environment is layered under the template's `env`                                                                                 |
+| `container_template_load` ✱ | `template`, optional `container` | Load a project template: build its image when needed, then create a container, publish its ports and report failures as warnings; the workspace project mount is always added first (a declared mode is kept, and it is read-write when omitted), and the default environment is layered under the template's `env`                  |
 | `container_template_save` ✱ | `container`, `name`              | Save the source `container` as a template: the tool exports it to canonical YAML itself (there is no YAML argument) and writes the result through the default container's guest agent as `name` in the project's `.dsh-podman` directory, adding `.yml` when the basename has no YAML suffix and creating the directory when missing |
 
 ### Containers
@@ -472,13 +472,14 @@ template's ports after the container exists; a publishing failure is reported as
 a warning rather than failing the create. A replace's Apply updates the
 container through the normal edit-apply path — nothing is removed or recreated
 up front — and the template's ports are published afterwards, their failures
-again reported as warnings. The workspace project mount is added silently,
-read-write and forced; nothing is saved until that editor's own Apply. Every
-workspace row also offers **Remove containers**, which removes that workspace's
-dsh-podman containers and its pod, and the orchestrator's record for it
-(volumes, secrets, and project data are kept, and the dsh workspace itself is
-untouched); removing a workspace's last container removes its pod as well, so an
-empty pod is never left behind.
+again reported as warnings. The workspace project mount is added silently and
+forced whatever container the template targets: a declared mode is kept, and it
+is read-write when the template omits it; nothing is saved until that editor's
+own Apply. Every workspace row also offers **Remove containers**, which removes
+that workspace's dsh-podman containers and its pod, and the orchestrator's
+record for it (volumes, secrets, and project data are kept, and the dsh
+workspace itself is untouched); removing a workspace's last container removes
+its pod as well, so an empty pod is never left behind.
 
 #### Containers
 

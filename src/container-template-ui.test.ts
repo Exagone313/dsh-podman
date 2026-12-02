@@ -115,6 +115,7 @@ spec:
     - {container: 8080, host: 8080, protocol: tcp}
 `);
   const config = templateConfigForEditor(template, "ubuntu", {
+    workspaceProject: "app",
     defaultEnv: { FROM: "default", KEEP: "1" },
   });
   assert.equal(config.image, "ubuntu");
@@ -126,8 +127,8 @@ spec:
   // The same ordering the create dialog's own draft uses, so the seeded rows
   // read where the editor lists them.
   assert.deepEqual(Object.keys(config.env), ["FROM", "KEEP", "NODE_ENV"]);
-  // The workspace's project mount keeps the read_only mode the template wrote;
-  // the editor synthesises nothing.
+  // The workspace's project mount keeps the read_only mode the template wrote
+  // and stays first; the other mounts follow in the template's order.
   assert.deepEqual(config.mounts[0], {
     kind: "project",
     project: "app",
@@ -211,10 +212,13 @@ spec:
   mounts:
     - {kind: project, project: app, mode: read_only}
 `);
-  assert.deepEqual(templateMountInputs(template, "app")[0], appReadOnly);
+  assert.deepEqual(
+    withForcedProjectMount(templateMountInputs(template), "app")[0],
+    appReadOnly,
+  );
 });
 
-test("only the default create forces and locks the workspace project mount", () => {
+test("every template draft stages the workspace project mount; only the default create locks it", () => {
   const declaredTemplate = parseContainerTemplate(`version: 1
 kind: dsh-podman/container-template
 spec:
@@ -223,7 +227,9 @@ spec:
     - {kind: project, project: app, mode: read_only}
     - {kind: volume, volume: cache, destination: /cache}
 `);
-  const declared = templateConfigForEditor(declaredTemplate, "ubuntu");
+  const declared = templateConfigForEditor(declaredTemplate, "ubuntu", {
+    workspaceProject: "app",
+  });
   const lockedProject = (
     config: { mounts: readonly { kind: string; project: string }[] },
     primaryProject: string,
@@ -231,19 +237,20 @@ spec:
     config.mounts.filter((mount) =>
       isPrimaryProjectMount(mount, primaryProject)
     );
-  // The default create keeps the template's read_only mode and locks that row:
-  // the editor is handed the workspace project as its primary project.
+  // Both destinations start from the same template draft, which keeps the
+  // template's read_only mode and stages the workspace project first.
+  assert.equal(declared.mounts[0].mode, "read_only");
   const defaultDraft = createDialogConfig(declared, false, "app");
   assert.equal(defaultDraft.mounts[0].mode, "read_only");
   assert.equal(lockedProject(defaultDraft, "app").length, 1);
-  // The same template on a named create opens with exactly its mounts, and no
-  // row is locked because the named editor has no primary project.
+  // The named create receives exactly that draft; no row is locked because the
+  // named editor has no primary project.
   const namedDraft = createDialogConfig(declared, true, "app");
   assert.deepEqual(namedDraft.mounts, declared.mounts);
   assert.equal(lockedProject(namedDraft, "").length, 0);
 
-  // Without a declared workspace mount the default create adds it read-write
-  // and locks it, while the named create opens without it.
+  // Without a declared workspace mount the shared draft adds it read-write and
+  // first, for a named destination too; only the default create locks it.
   const implicitTemplate = parseContainerTemplate(`version: 1
 kind: dsh-podman/container-template
 spec:
@@ -251,15 +258,10 @@ spec:
   mounts:
     - {kind: volume, volume: cache, destination: /cache}
 `);
-  const implicit = templateConfigForEditor(implicitTemplate, "ubuntu");
-  assert.equal(
-    implicit.mounts.some((mount) =>
-      mount.kind === "project" && mount.project === "app"
-    ),
-    false,
-  );
-  const defaultImplicit = createDialogConfig(implicit, false, "app");
-  assert.deepEqual(defaultImplicit.mounts[0], {
+  const implicit = templateConfigForEditor(implicitTemplate, "ubuntu", {
+    workspaceProject: "app",
+  });
+  assert.deepEqual(implicit.mounts[0], {
     kind: "project",
     project: "app",
     destination: "",
@@ -267,6 +269,8 @@ spec:
     volume: "",
     secret: "",
   });
+  const defaultImplicit = createDialogConfig(implicit, false, "app");
+  assert.deepEqual(defaultImplicit.mounts[0], implicit.mounts[0]);
   assert.equal(lockedProject(defaultImplicit, "app").length, 1);
   const namedImplicit = createDialogConfig(implicit, true, "app");
   assert.deepEqual(namedImplicit.mounts, implicit.mounts);
@@ -316,9 +320,9 @@ test("a locked project mount loses only its Remove; its mode stays editable", (t
   assert.doesNotMatch(modeField, /removable|removeDisabledReason/);
 });
 
-test("the details draft carries the template's own mounts and references", () => {
-  // A template that lists the workspace's own project mount keeps that row:
-  // the seed is the template's mounts, not a synthesised forced one.
+test("the details draft forces the workspace project mount and keeps every reference", () => {
+  // A template that lists the workspace's own project mount keeps that row and
+  // its mode, but the seed always moves it first.
   const template = parseContainerTemplate(`version: 1
 kind: dsh-podman/container-template
 spec:
@@ -331,24 +335,26 @@ spec:
   ports:
     - {container: 8080, host: 8080, protocol: tcp}
 `);
-  const draft = templateConfigForEditor(template, "ubuntu");
-  // The mounts are exactly the template's, in its order: nothing is forced
-  // first for a project the template happens to declare.
+  const draft = templateConfigForEditor(template, "ubuntu", {
+    workspaceProject: "app",
+  });
+  // The workspace project mount is forced first, keeping the template's mode;
+  // the remaining mounts keep the template's order.
   assert.deepEqual(draft.mounts, [
-    {
-      kind: "volume",
-      project: "",
-      destination: "/cache",
-      mode: "read_write",
-      volume: "cache",
-      secret: "",
-    },
     {
       kind: "project",
       project: "app",
       destination: "",
       mode: "read_only",
       volume: "",
+      secret: "",
+    },
+    {
+      kind: "volume",
+      project: "",
+      destination: "/cache",
+      mode: "read_write",
+      volume: "cache",
       secret: "",
     },
     {
@@ -363,11 +369,11 @@ spec:
   // Every reference the draft carries, with the row it comes from.
   assert.deepEqual(templateDraftReferences(draft), [
     { kind: "secret", name: "token", env: "TOKEN" },
-    { kind: "volume", name: "cache", mountIndex: 0 },
-    { kind: "project", name: "app", mountIndex: 1 },
+    { kind: "project", name: "app", mountIndex: 0 },
+    { kind: "volume", name: "cache", mountIndex: 1 },
     { kind: "secret", name: "token", mountIndex: 2 },
   ]);
-  // A draft with no mounts stays empty, so the popup keeps its placeholders.
+  // A template with no mounts still stages the workspace project mount.
   const empty = templateConfigForEditor(
     parseContainerTemplate(`version: 1
 kind: dsh-podman/container-template
@@ -375,9 +381,19 @@ spec:
   image: ubuntu
 `),
     "ubuntu",
+    { workspaceProject: "app" },
   );
-  assert.deepEqual(empty.mounts, []);
-  assert.deepEqual(templateDraftReferences(empty), []);
+  assert.deepEqual(empty.mounts, [{
+    kind: "project",
+    project: "app",
+    destination: "",
+    mode: "read_write",
+    volume: "",
+    secret: "",
+  }]);
+  assert.deepEqual(templateDraftReferences(empty), [
+    { kind: "project", name: "app", mountIndex: 0 },
+  ]);
 });
 
 test("the draft image decides the build action", () => {
@@ -1072,7 +1088,7 @@ test("the details popup edits the draft with the editor's own components", (t) =
   // there is one; a later re-read never overwrites it.
   assert.match(
     details,
-    /templateConfigForEditor\(\s*inspected\.template,\s*inspected\.imageId,\s*\{\s*defaultEnv: defaultEnvRef\.current,\s*\}/,
+    /templateConfigForEditor\(\s*inspected\.template,\s*inspected\.imageId,\s*\{\s*workspaceProject: workspace\.projectName,\s*defaultEnv: defaultEnvRef\.current,\s*\}/,
   );
   assert.match(details, /setDraft\(\(previous\) =>\s*previous \?\?/);
   assert.match(details, /setDraft\(initialDraft \?\? null\)/);
@@ -1633,6 +1649,7 @@ spec:
     }],
   };
   const config = templateConfigForEditor(template, "template-web", {
+    workspaceProject: "app",
     defaultEnv: {
       FROM: "default",
       KEEP: "default",
@@ -1653,13 +1670,75 @@ spec:
   // The fields the template defines replace the current ones.
   assert.deepEqual(config.paths, ["/usr/local/bin"]);
   // The fields it omits are shown as they currently are: a template that
-  // declares no mounts leaves the container's own mounts untouched, including
-  // the mode its project mount already has.
+  // declares no mounts keeps the container's own mounts, including the mode its
+  // project mount already has, and the forced workspace mount stays first.
   assert.deepEqual(config.mounts, current.mounts);
   assert.deepEqual(config.secretEnv, { TOKEN: "token" });
   // The template's own ports stay out: the host publishes them after Apply, and
   // the editor keeps the ports the container already publishes.
   assert.deepEqual(config.ports, current.ports);
+});
+
+test("a replace draft without the workspace project mount gains it", () => {
+  const volume = {
+    kind: "volume",
+    project: "",
+    destination: "/cache",
+    mode: "read_write",
+    volume: "cache",
+    secret: "",
+  };
+  const current: TemplateCurrentConfig = {
+    env: {},
+    mounts: [volume],
+    paths: [],
+    secretEnv: {},
+    ports: [],
+  };
+  // The template declares mounts of its own but omits the workspace project:
+  // the draft adds it read-write and first.
+  const declared = parseContainerTemplate(`version: 1
+kind: dsh-podman/container-template
+spec:
+  image: ubuntu
+  mounts:
+    - {kind: volume, volume: cache, destination: /cache, mode: read_write}
+`);
+  assert.deepEqual(
+    templateConfigForEditor(declared, "ubuntu", {
+      workspaceProject: "app",
+      current,
+    }).mounts,
+    [{
+      kind: "project",
+      project: "app",
+      destination: "",
+      mode: "read_write",
+      volume: "",
+      secret: "",
+    }, volume],
+  );
+  // A template with no mounts falls back to the current mounts, which also lack
+  // the workspace project: it is forced in read-write.
+  const implicit = parseContainerTemplate(`version: 1
+kind: dsh-podman/container-template
+spec:
+  image: ubuntu
+`);
+  assert.deepEqual(
+    templateConfigForEditor(implicit, "ubuntu", {
+      workspaceProject: "app",
+      current,
+    }).mounts,
+    [{
+      kind: "project",
+      project: "app",
+      destination: "",
+      mode: "read_write",
+      volume: "",
+      secret: "",
+    }, volume],
+  );
 });
 
 test("a default container round-trips through an exported template", () => {
@@ -1694,6 +1773,7 @@ test("a default container round-trips through an exported template", () => {
     parseContainerTemplate(exported.yaml),
     "ubuntu",
     {
+      workspaceProject: "app",
       defaultEnv: defaults,
       current: {
         env,
@@ -2507,7 +2587,7 @@ test("Create and Replace open a prefilled editor and save nothing themselves", (
   );
 });
 
-test("the workspace hands forcedProject only to the default container", (t) => {
+test("only the default create or replace locks the workspace project mount", (t) => {
   const modal = clientSource("container-card-create-modal.tsx");
   const workspace = clientSource("container-card-workspace.tsx");
   if (modal === undefined || workspace === undefined) {
@@ -2515,7 +2595,8 @@ test("the workspace hands forcedProject only to the default container", (t) => {
     return;
   }
   // The create draft applies the forcing helper only for the default container;
-  // a named draft keeps the mounts it was given.
+  // a named draft keeps the mounts it was given (already including the workspace
+  // project mount when the draft came from a template).
   assert.match(
     modal,
     /createDialogConfig\(base, named, workspace\.projectName\)/,
@@ -2534,8 +2615,8 @@ test("the workspace hands forcedProject only to the default container", (t) => {
     /forcedProject=\{createOpen === "default"[\s\S]*?workspace\.projectName/,
   );
   // A replace locks only when its target is the default container; a named
-  // replace from a template makes the workspace mount editable and removable
-  // (and the template declares it only if it should exist at all).
+  // replace from a template keeps the workspace mount staged in its draft but
+  // leaves that row editable and removable.
   assert.match(
     workspace,
     /editPrefill\.container === container\.containerName &&\s*container\.containerName === "default"/,

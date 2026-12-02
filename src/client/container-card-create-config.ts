@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: MIT
 
 // The draft a Create/Add dialog opens on, kept out of the React component so the
-// named/default distinction can be tested. Only the workspace's default
-// container forces the workspace's own project mount: that mount is what every
-// tool operates on. A named draft opens with exactly the mounts it was given —
-// a template's own, or the plain Add default — all of them removable.
+// named/default distinction can be tested. A template draft already carries the
+// workspace's own project mount from templateConfigForEditor; this helper is the
+// create editor's own path: the default container re-forces that mount and locks
+// it, while a named draft opens with exactly the mounts it was given — the
+// template's own, or the plain Add default — and only the default row is
+// non-removable.
 
 import { withForcedProjectMount } from "../container-template.js";
 import { mergeDefaultEnv } from "../container-env.js";
@@ -73,10 +75,10 @@ export function initialConfig(
 }
 
 // createDialogConfig is the draft the dialog actually opens on. The default
-// container forces the workspace's own project mount first, keeping the mode a
-// template declared for it and adding it read-write only when the template
-// omitted it. A named container keeps exactly the mounts it was given, so a
-// template that omits the workspace project mount opens without it.
+// container re-forces the workspace's own project mount first, keeping the mode
+// a template declared for it and adding it read-write only when it is absent. A
+// named container keeps exactly the mounts it was given; a template draft has
+// already staged the workspace project mount, without locking its row.
 export function createDialogConfig(
   base: CreateDraft,
   named: boolean,

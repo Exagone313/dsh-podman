@@ -33,7 +33,11 @@ import {
   templateFileName,
   workspaceForCwd,
 } from "./template-files.js";
-import { ensureTemplateImage } from "./template-image.js";
+import {
+  cleanupReplacedImage,
+  containerImageId,
+  ensureTemplateImage,
+} from "./template-image.js";
 import { mergeDefaultEnv } from "./container-env.js";
 import { isPtcContainer } from "./container-kind.js";
 import {
@@ -391,8 +395,13 @@ export const toolHandlers: Record<
       resolver.getConfig().projectsRoot,
     );
     const slug = await sessionWorkspaceSlug(resolver, currentCwd(exec));
+    const previousImage = await containerImageId(
+      resolver,
+      slug,
+      input.container,
+    );
     const env = await startContainerEnv(resolver, slug, input);
-    const row = await resolver.control("startContainer", {
+    const row = (await resolver.control("startContainer", {
       workspaceSlug: slug,
       container: input.container,
       imageId: input.image,
@@ -400,7 +409,12 @@ export const toolHandlers: Record<
       ...(env === undefined ? {} : { env }),
       ...(input.secretEnv !== undefined ? { secretEnv: input.secretEnv } : {}),
       ...(input.paths !== undefined ? { paths: input.paths } : {}),
-    });
+    })) as { imageId?: unknown };
+    await cleanupReplacedImage(
+      resolver,
+      previousImage,
+      typeof row?.imageId === "string" ? row.imageId : "",
+    );
     return publicContainerResult(row);
   },
   container_recreate: async (resolver, input, exec) => {
@@ -408,22 +422,40 @@ export const toolHandlers: Record<
       input.mounts,
       resolver.getConfig().projectsRoot,
     );
-    const row = await resolver.control("recreateContainer", {
-      workspaceSlug: await sessionWorkspaceSlug(resolver, currentCwd(exec)),
+    const slug = await sessionWorkspaceSlug(resolver, currentCwd(exec));
+    const previousImage = await containerImageId(
+      resolver,
+      slug,
+      input.container,
+    );
+    const row = (await resolver.control("recreateContainer", {
+      workspaceSlug: slug,
       container: input.container,
       imageId: input.image ?? "",
       ...(mounts === undefined ? {} : { mounts }),
       ...(input.env !== undefined ? { env: input.env } : {}),
       ...(input.secretEnv !== undefined ? { secretEnv: input.secretEnv } : {}),
       ...(input.paths !== undefined ? { paths: input.paths } : {}),
-    });
+    })) as { imageId?: unknown };
+    await cleanupReplacedImage(
+      resolver,
+      previousImage,
+      typeof row?.imageId === "string" ? row.imageId : "",
+    );
     return publicContainerResult(row);
   },
   container_remove: async (resolver, input, exec) => {
+    const slug = await sessionWorkspaceSlug(resolver, currentCwd(exec));
+    const previousImage = await containerImageId(
+      resolver,
+      slug,
+      input.container,
+    );
     await resolver.control("removeContainer", {
-      workspaceSlug: await sessionWorkspaceSlug(resolver, currentCwd(exec)),
+      workspaceSlug: slug,
       container: input.container,
     });
+    await cleanupReplacedImage(resolver, previousImage);
     return { removed: input.container };
   },
   container_bash: async (resolver, input, exec, ctx) => {

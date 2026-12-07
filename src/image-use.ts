@@ -14,13 +14,17 @@ export function imageReferences(
 ): Set<string> {
   const used = new Set<string>();
   for (const container of containers) {
-    if (container.imageId !== "") used.add(container.imageId);
+    if (typeof container.imageId === "string" && container.imageId !== "") {
+      used.add(container.imageId);
+    }
   }
   for (const image of images) {
     if (image.parent !== undefined && image.parent !== "") {
       used.add(image.parent);
     }
   }
-  if (defaultImage !== "") used.add(defaultImage);
+  if (typeof defaultImage === "string" && defaultImage !== "") {
+    used.add(defaultImage);
+  }
   return used;
 }

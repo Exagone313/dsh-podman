@@ -624,7 +624,10 @@ naming it is accepted.
 
 The **Images** tab lists the built images, on a **Base images** card and a
 **Custom images** card. It can rebuild a single image or **Rebuild all images**
-in dependency order.
+in dependency order. A custom image no container, default image or parent image
+uses carries an **Unused** chip. Changing a container's image, removing a
+container or removing a workspace also removes a template-built image left with
+no references; an image used elsewhere is kept.
 
 Each image row is a block whose first line is the image name, its status and its
 **Rebuild**/**Set default** actions (right-aligned while the block has room,

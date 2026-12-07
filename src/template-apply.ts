@@ -24,6 +24,7 @@ import { mergeDefaultEnv } from "./container-env.js";
 import { grpc } from "./grpc/runtime-client.js";
 import { mountInputToProto } from "./mount-input.js";
 import { portProtocolToProto } from "./publish-port.js";
+import { cleanupReplacedImage, containerImageId } from "./template-image.js";
 import type { WorkspaceResolver } from "./workspace-binding.js";
 
 export interface TemplateApplyOptions {
@@ -88,6 +89,9 @@ export async function applyContainerTemplate(
   if (template.spec.paths.length > 0) payload.paths = template.spec.paths;
 
   const exists = await workspaceExists(resolver, options.workspaceSlug);
+  const previousImage = exists
+    ? await containerImageId(resolver, options.workspaceSlug, target)
+    : "";
   let row: any;
   if (!exists) {
     if (target !== "default") {
@@ -110,6 +114,11 @@ export async function applyContainerTemplate(
       container: target,
     });
   }
+  await cleanupReplacedImage(
+    resolver,
+    previousImage,
+    typeof row?.imageId === "string" ? row.imageId : "",
+  );
 
   const warnings = await publishTemplatePorts(resolver, {
     workspaceSlug: options.workspaceSlug,

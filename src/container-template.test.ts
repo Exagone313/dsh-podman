@@ -8,6 +8,7 @@ import {
   BASE_IMAGE_PACKAGES,
   canonicalPackages,
   exportContainerTemplate,
+  isTemplateImageId,
   parseContainerTemplate,
   renderContainerTemplate,
   sanitizedTemplateName,
@@ -439,6 +440,14 @@ test("a template image id is the sanitized basename plus 8 hex of sha256(path)",
     templateImageIdFromDigest("web.yml", "ABCDEF0123456789"),
     "template-web-abcdef01",
   );
+  assert.equal(
+    isTemplateImageId("template-Web-Dev-abcdef01"),
+    true,
+  );
+  assert.equal(isTemplateImageId("template-web-abcdef01"), true);
+  assert.equal(isTemplateImageId("template-web"), false);
+  assert.equal(isTemplateImageId("template-web-ABCDEF01"), false);
+  assert.equal(isTemplateImageId("web-abcdef01"), false);
   assert.equal(sanitizedTemplateName("../../etc/passwd"), "etc-passwd");
   assert.equal(sanitizedTemplateName(".yml"), "template");
 });

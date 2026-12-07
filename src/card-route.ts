@@ -49,6 +49,11 @@ import { type WorkspaceResolver, workspaceSlug } from "./workspace-binding.js";
 import { GIT_COMMIT, VERSION } from "./generated/version.js";
 import { versionState as pluginVersionState } from "./version-compat.js";
 import { dshVersion, pinnedDshVersion } from "./dsh-version.js";
+import {
+  cleanupReplacedImage,
+  containerImageId,
+  workspaceImageIds,
+} from "./template-image.js";
 
 // readOrchestratorVersion asks the orchestrator for its version and commit, or
 // returns empty strings when the call fails (an orchestrator predating the
@@ -424,10 +429,20 @@ export async function runCommand(
       }
       if (command.paths.length > 0) payload.paths = [...command.paths];
       if (command.container !== "") {
-        await resolver.control("startContainer", {
+        const previousImage = await containerImageId(
+          resolver,
+          command.workspace,
+          command.container,
+        );
+        const row = (await resolver.control("startContainer", {
           ...payload,
           container: command.container,
-        });
+        })) as { imageId?: unknown };
+        await cleanupReplacedImage(
+          resolver,
+          previousImage,
+          typeof row?.imageId === "string" ? row.imageId : "",
+        );
       } else {
         await resolver.control("createWorkspace", {
           ...payload,
@@ -562,12 +577,19 @@ export async function runCommand(
       await unaryGuest({ binding }, "setPaths", { paths });
       break;
     }
-    case "remove":
+    case "remove": {
+      const previousImage = await containerImageId(
+        resolver,
+        command.workspace,
+        command.container,
+      );
       await resolver.control("removeContainer", {
         workspaceSlug: command.workspace,
         ...(command.container !== "" ? { container: command.container } : {}),
       });
+      await cleanupReplacedImage(resolver, previousImage);
       break;
+    }
     case "ptc_remove":
       // The shared PTC container belongs to no workspace: the orchestrator's
       // explicit workspace-less remove is the empty slug with its reserved
@@ -589,19 +611,38 @@ export async function runCommand(
         dshVersion: pinnedDshVersion(),
       });
       break;
-    case "workspace_remove":
+    case "workspace_remove": {
+      const previousImages = await workspaceImageIds(
+        resolver,
+        command.workspace,
+      );
       await resolver.control("removeWorkspace", {
         workspaceSlug: command.workspace,
       });
+      for (const imageId of previousImages) {
+        await cleanupReplacedImage(resolver, imageId);
+      }
       break;
-    case "recreate":
-      await resolver.control("recreateContainer", {
+    }
+    case "recreate": {
+      const previousImage = await containerImageId(
+        resolver,
+        command.workspace,
+        command.container,
+      );
+      const row = (await resolver.control("recreateContainer", {
         workspaceSlug: command.workspace,
         ...(command.container !== "" ? { container: command.container } : {}),
         imageId: command.image === "" ? undefined : command.image,
         ...(Object.keys(command.env).length > 0 ? { env: command.env } : {}),
-      });
+      })) as { imageId?: unknown };
+      await cleanupReplacedImage(
+        resolver,
+        previousImage,
+        typeof row?.imageId === "string" ? row.imageId : "",
+      );
       break;
+    }
     case "volume_create":
       await resolver.control("createVolume", { name: command.workspace });
       break;

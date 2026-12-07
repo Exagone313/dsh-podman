@@ -8,7 +8,13 @@ import {
   parseContainerTemplate,
   templateImageId,
 } from "./container-template.js";
-import { ensureTemplateImage } from "./template-image.js";
+import {
+  cleanupReplacedImage,
+  containerImageId,
+  ensureTemplateImage,
+  removeTemplateImageIfUnused,
+  workspaceImageIds,
+} from "./template-image.js";
 
 function fakeResolver(
   images: readonly any[],
@@ -277,4 +283,148 @@ test("a base control failure propagates as a build failure", async () => {
       }),
     /base rebuild failed/,
   );
+});
+
+function cleanupResolver(
+  options: {
+    images?: readonly any[];
+    containers?: readonly any[];
+    defaultImage?: string;
+    removeFails?: boolean;
+  } = {},
+): { resolver: any; calls: Array<[string, unknown]> } {
+  const calls: Array<[string, unknown]> = [];
+  const resolver = {
+    getConfig: () => ({ defaultImage: options.defaultImage ?? "" }),
+    async control(method: string, request: unknown) {
+      calls.push([method, request]);
+      if (method === "listImages") {
+        return { images: [...(options.images ?? [])] };
+      }
+      if (method === "listContainers") {
+        return { containers: [...(options.containers ?? [])] };
+      }
+      if (method === "removeImage" && options.removeFails) {
+        throw new Error("image is in use");
+      }
+      return {};
+    },
+  };
+  return { resolver: resolver as never, calls };
+}
+
+const TEMPLATE_IMAGE = "template-web-12345678";
+
+test("an unused template image is removed", async () => {
+  const { resolver, calls } = cleanupResolver({
+    images: [{ imageId: TEMPLATE_IMAGE, parent: "ubuntu" }],
+  });
+  assert.equal(
+    await removeTemplateImageIfUnused(resolver, TEMPLATE_IMAGE),
+    true,
+  );
+  assert.deepEqual(calls.map(([method]) => method), [
+    "listImages",
+    "listContainers",
+    "removeImage",
+  ]);
+});
+
+test("a template image a container still uses is kept", async () => {
+  const { resolver, calls } = cleanupResolver({
+    images: [{ imageId: TEMPLATE_IMAGE, parent: "ubuntu" }],
+    containers: [{
+      workspaceSlug: "w",
+      containerName: "default",
+      imageId: TEMPLATE_IMAGE,
+    }],
+  });
+  assert.equal(
+    await removeTemplateImageIfUnused(resolver, TEMPLATE_IMAGE),
+    false,
+  );
+  assert.equal(calls.some(([method]) => method === "removeImage"), false);
+});
+
+test("a template image used as the default or as a parent is kept", async () => {
+  const asDefault = cleanupResolver({
+    images: [{ imageId: TEMPLATE_IMAGE, parent: "ubuntu" }],
+    defaultImage: TEMPLATE_IMAGE,
+  });
+  assert.equal(
+    await removeTemplateImageIfUnused(asDefault.resolver, TEMPLATE_IMAGE),
+    false,
+  );
+  const asParent = cleanupResolver({
+    images: [
+      { imageId: TEMPLATE_IMAGE, parent: "ubuntu" },
+      { imageId: "child", parent: TEMPLATE_IMAGE },
+    ],
+  });
+  assert.equal(
+    await removeTemplateImageIfUnused(asParent.resolver, TEMPLATE_IMAGE),
+    false,
+  );
+});
+
+test("non-template and absent images are never removed", async () => {
+  const nonTemplate = cleanupResolver();
+  assert.equal(
+    await removeTemplateImageIfUnused(nonTemplate.resolver, "custom-image"),
+    false,
+  );
+  assert.deepEqual(nonTemplate.calls, []);
+  const absent = cleanupResolver();
+  assert.equal(
+    await removeTemplateImageIfUnused(absent.resolver, TEMPLATE_IMAGE),
+    false,
+  );
+  assert.equal(
+    absent.calls.some(([method]) => method === "removeImage"),
+    false,
+  );
+});
+
+test("a refused image removal is swallowed", async () => {
+  const { resolver } = cleanupResolver({
+    images: [{ imageId: TEMPLATE_IMAGE, parent: "ubuntu" }],
+    removeFails: true,
+  });
+  assert.equal(
+    await removeTemplateImageIfUnused(resolver, TEMPLATE_IMAGE),
+    false,
+  );
+});
+
+test("cleanupReplacedImage only targets a changed template image", async () => {
+  const unchanged = cleanupResolver({
+    images: [{ imageId: TEMPLATE_IMAGE, parent: "ubuntu" }],
+  });
+  await cleanupReplacedImage(
+    unchanged.resolver,
+    TEMPLATE_IMAGE,
+    TEMPLATE_IMAGE,
+  );
+  assert.deepEqual(unchanged.calls, []);
+  const changed = cleanupResolver({
+    images: [{ imageId: TEMPLATE_IMAGE, parent: "ubuntu" }],
+  });
+  await cleanupReplacedImage(changed.resolver, TEMPLATE_IMAGE, "next-image");
+  assert.equal(
+    changed.calls.some(([method]) => method === "removeImage"),
+    true,
+  );
+});
+
+test("container and workspace image lookups read the container rows", async () => {
+  const { resolver } = cleanupResolver({
+    containers: [
+      { workspaceSlug: "w", containerName: "default", imageId: TEMPLATE_IMAGE },
+      { workspaceSlug: "w", containerName: "db", imageId: TEMPLATE_IMAGE },
+      { workspaceSlug: "other", containerName: "default", imageId: "other" },
+    ],
+  });
+  assert.equal(await containerImageId(resolver, "w", "db"), TEMPLATE_IMAGE);
+  assert.equal(await containerImageId(resolver, "w", "missing"), "");
+  assert.deepEqual(await workspaceImageIds(resolver, "w"), [TEMPLATE_IMAGE]);
 });

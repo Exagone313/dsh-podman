@@ -663,7 +663,7 @@ test("container start maps valid mounts and defaults the mode to read_only", asy
     },
     MOUNT_EXEC,
   );
-  assert.deepEqual(requests, [
+  assert.deepEqual(requests.filter(([method]) => method !== "listContainers"), [
     ["startContainer", {
       workspaceSlug: WORKSPACE_ID,
       container: "web",

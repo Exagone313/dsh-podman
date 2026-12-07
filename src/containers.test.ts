@@ -284,14 +284,18 @@ test("container start and recreate forward PATH additions", async () => {
     { container: "default", paths: ["/opt/bin"] },
     exec,
   )) as any;
-  assert.deepEqual(calls[0][1].paths, ["/opt/bin"]);
+  const startCall = calls.find(([method]) => method === "startContainer")!;
+  assert.deepEqual(startCall[1].paths, ["/opt/bin"]);
   assert.deepEqual(started.paths, ["/opt/bin"]);
   const recreated = (await toolHandlers.container_recreate(
     resolver,
     { container: "default", paths: ["/usr/local/bin"] },
     exec,
   )) as any;
-  assert.deepEqual(calls[1][1].paths, ["/usr/local/bin"]);
+  const recreateCall = calls.find(([method]) =>
+    method === "recreateContainer"
+  )!;
+  assert.deepEqual(recreateCall[1].paths, ["/usr/local/bin"]);
   assert.deepEqual(recreated.paths, ["/opt/bin"]);
 });
 
@@ -317,7 +321,7 @@ test("container_start seeds the default environment into a new container", async
   );
   assert.deepEqual(
     calls.map(([method]) => method),
-    ["listContainers", "startContainer"],
+    ["listContainers", "listContainers", "startContainer"],
   );
   const start = calls.find(([method]) => method === "startContainer")!;
   assert.deepEqual(start[1].env, { GIT_AUTHOR_NAME: "John Doe" });
@@ -383,8 +387,12 @@ test("container_start lets the caller's environment win over the defaults", asyn
     { container: "web", image: "img-1", env: { GIT_AUTHOR_NAME: "Other" } },
     exec,
   );
-  assert.deepEqual(calls.map(([method]) => method), ["startContainer"]);
-  assert.deepEqual(calls[0][1].env, {
+  assert.deepEqual(
+    calls.map(([method]) => method),
+    ["listContainers", "startContainer"],
+  );
+  const start = calls.find(([method]) => method === "startContainer")!;
+  assert.deepEqual(start[1].env, {
     GIT_AUTHOR_NAME: "Other",
     GIT_AUTHOR_EMAIL: "john.doe@git.example",
   });
@@ -409,8 +417,9 @@ test("container_recreate never injects the default environment", async () => {
     { container: "default" },
     exec,
   );
+  const recreate = calls.find(([method]) => method === "recreateContainer")!;
   assert.equal(
-    "env" in calls[0][1],
+    "env" in recreate[1],
     false,
     "a recreate stores what it is given",
   );
@@ -987,4 +996,46 @@ test("container_bash runs in the working directory", async () => {
     ctx,
   );
   assert.equal(execs.starts[0]?.cwd, "/projects/other");
+});
+
+test("container_remove removes the old template image once unused", async () => {
+  const calls: Array<[string, any]> = [];
+  const template = "template-web-12345678";
+  let removed = false;
+  const resolver = {
+    registry: {
+      resolveByPath: async () => ({ id: WORKSPACE_ID }),
+    },
+    getConfig: () => ({ projectsRoot: "/projects", defaultImage: "archlinux" }),
+    async control(method: string, request: any) {
+      calls.push([method, request]);
+      if (method === "listContainers") {
+        return {
+          containers: removed ? [] : [{
+            workspaceSlug: WORKSPACE_ID,
+            containerName: "web",
+            imageId: template,
+          }],
+        };
+      }
+      if (method === "removeContainer") {
+        removed = true;
+        return {};
+      }
+      if (method === "listImages") {
+        return { images: [{ imageId: template, parent: "ubuntu" }] };
+      }
+      return {};
+    },
+  } as never;
+  const exec = { agent: { session: { header: { cwd: "/projects/team" } } } };
+  await toolHandlers.container_remove(
+    resolver,
+    { container: "web" },
+    exec,
+  );
+  assert.deepEqual(
+    calls.find(([method]) => method === "removeImage")?.[1],
+    { imageId: template },
+  );
 });

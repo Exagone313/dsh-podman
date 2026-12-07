@@ -621,3 +621,51 @@ test("unset kind and mode strings map to project and read_only", async () => {
   assert.equal(scope.value.notice, "");
   assert.equal(scope.value.command, null);
 });
+
+test("recreate command removes the replaced template image once unused", async () => {
+  const scope = fakeScope(baseValue());
+  const calls: Array<[string, unknown]> = [];
+  const template = "template-web-12345678";
+  let currentImage = template;
+  const resolver: any = {
+    getConfig: () => ({ projectsRoot: "/projects", defaultImage: "archlinux" }),
+    setConfig: () => {},
+    async control(method: string, request: unknown) {
+      calls.push([method, request]);
+      if (method === "listContainers") {
+        return {
+          containers: [{
+            workspaceSlug: "w1",
+            containerName: "default",
+            imageId: currentImage,
+          }],
+        };
+      }
+      if (method === "recreateContainer") {
+        currentImage = "new-image";
+        return { imageId: currentImage };
+      }
+      if (method === "listImages") {
+        return { images: [{ imageId: template, parent: "ubuntu" }] };
+      }
+      return {};
+    },
+  };
+  await installCardCommandDriver(fakeContext(scope), resolver);
+  await scope.update({
+    command: {
+      op: "recreate",
+      workspace: "w1",
+      image: "new-image",
+      at: 20,
+      mounts: [],
+      env: {},
+    },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(
+    calls.find(([method]) => method === "removeImage")?.[1],
+    { imageId: template },
+  );
+  assert.equal(scope.value.command, null);
+});

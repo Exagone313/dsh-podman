@@ -11,10 +11,12 @@
 import {
   type ContainerTemplate,
   effectiveImage,
+  isTemplateImageId,
   templateImageId,
   type TemplateImagePlan,
   templateImagePlan,
 } from "./container-template.js";
+import { imageReferences } from "./image-use.js";
 import type { WorkspaceResolver } from "./workspace-binding.js";
 
 export interface TemplateImageResult {
@@ -125,6 +127,104 @@ async function removeImageIfUnreferenced(
   imageId: string,
 ): Promise<boolean> {
   try {
+    await resolver.control("removeImage", { imageId });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// containerImageId reads one stored container's image id, or "" when the
+// container is absent or the snapshot cannot be read. Callers use it before a
+// mutation that may replace or remove the container, then compare it with the
+// image the mutation left behind.
+export async function containerImageId(
+  resolver: WorkspaceResolver,
+  workspaceSlug: string,
+  container: string,
+): Promise<string> {
+  const name = container === "" ? "default" : container;
+  try {
+    const result = await resolver.control<{ containers?: any[] }>(
+      "listContainers",
+      {},
+    );
+    const row = (result.containers ?? []).find((entry: any) =>
+      entry?.workspaceSlug === workspaceSlug && entry?.containerName === name
+    );
+    return typeof row?.imageId === "string" ? row.imageId : "";
+  } catch {
+    return "";
+  }
+}
+
+// workspaceImageIds returns the unique image ids of a workspace's stored
+// containers, for cleanup after the whole workspace is removed.
+export async function workspaceImageIds(
+  resolver: WorkspaceResolver,
+  workspaceSlug: string,
+): Promise<string[]> {
+  try {
+    const result = await resolver.control<{ containers?: any[] }>(
+      "listContainers",
+      {},
+    );
+    const ids = new Set<string>();
+    for (const row of result.containers ?? []) {
+      if (row?.workspaceSlug !== workspaceSlug) continue;
+      if (typeof row.imageId === "string" && row.imageId !== "") {
+        ids.add(row.imageId);
+      }
+    }
+    return [...ids];
+  } catch {
+    return [];
+  }
+}
+
+// cleanupReplacedImage removes the image a container leaves behind once a
+// mutation has succeeded, when it was built from a template and nothing uses it
+// any more. It is best-effort: the container mutation that already succeeded is
+// never turned into a failure by image cleanup.
+export async function cleanupReplacedImage(
+  resolver: WorkspaceResolver,
+  oldImageId: string,
+  newImageId = "",
+): Promise<void> {
+  if (
+    oldImageId === "" || oldImageId === newImageId ||
+    !isTemplateImageId(oldImageId)
+  ) {
+    return;
+  }
+  await removeTemplateImageIfUnused(resolver, oldImageId);
+}
+
+// removeTemplateImageIfUnused removes one template-built image only when every
+// reference is gone: no container, no default image and no parent image. A
+// refusal or an unreadable snapshot leaves the image in place.
+export async function removeTemplateImageIfUnused(
+  resolver: WorkspaceResolver,
+  imageId: string,
+): Promise<boolean> {
+  if (!isTemplateImageId(imageId)) return false;
+  try {
+    const imagesResult = await resolver.control<{ images?: any[] }>(
+      "listImages",
+      {},
+    );
+    const images = imagesResult.images ?? [];
+    if (!images.some((image: any) => image?.imageId === imageId)) return false;
+    const containersResult = await resolver.control<{ containers?: any[] }>(
+      "listContainers",
+      {},
+    );
+    const used = imageReferences(
+      images,
+      containersResult.containers ?? [],
+      resolver.getConfig().defaultImage,
+    );
+    if (used.has(imageId)) return false;
     await resolver.control("removeImage", { imageId });
     return true;
   } catch {

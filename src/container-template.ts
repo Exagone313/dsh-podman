@@ -959,6 +959,15 @@ export function templateImageIdFromDigest(
   return id;
 }
 
+// isTemplateImageId reports whether an id has the deterministic shape
+// templateImageIdFromDigest produces. The digest stays lowercase; the sanitized
+// basename keeps its own casing, so only the suffix is case-sensitive.
+const TEMPLATE_IMAGE_PATTERN = /^template-.+-[0-9a-f]{8}$/;
+
+export function isTemplateImageId(imageId: string): boolean {
+  return TEMPLATE_IMAGE_PATTERN.test(imageId);
+}
+
 // sha256Hex hashes a string with the Web Crypto API, which both Node and the
 // browser expose.
 export async function sha256Hex(value: string): Promise<string> {

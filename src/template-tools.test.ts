@@ -14,7 +14,10 @@ import {
   toolHandlers,
   TOOLS,
 } from "./index.js";
-import { exportContainerTemplate } from "./container-template.js";
+import {
+  exportContainerTemplate,
+  parseContainerTemplate,
+} from "./container-template.js";
 
 const WORKSPACE_ID = "22222222-2222-4222-8222-222222222222";
 
@@ -458,6 +461,7 @@ test("container_template_export returns the YAML and exports a base-only custom 
       mounts: [
         { kind: "project", projectName: "z" },
         { kind: "project", projectName: "app" },
+        { kind: "project", projectName: "a" },
       ],
       env: {},
       secretEnv: {},
@@ -476,7 +480,16 @@ test("container_template_export returns the YAML and exports a base-only custom 
     assert.match(yaml, /^ {2}image: ubuntu$/m);
     assert.doesNotMatch(yaml, /imageTemplate/);
     assert.match(yaml, /protocol: tcp/);
-    // The handler resolves the workspace project and exports it first.
+    // The handler resolves the workspace project and exports it first, then
+    // the other projects by path.
+    assert.deepEqual(
+      parseContainerTemplate(yaml).spec.mounts,
+      [
+        { kind: "project", project: "app", mode: "read_only" },
+        { kind: "project", project: "a", mode: "read_only" },
+        { kind: "project", project: "z", mode: "read_only" },
+      ],
+    );
     assert.match(
       yaml,
       /^ {2}mounts:\n {4}- kind: project\n {6}project: app\n/m,
@@ -500,7 +513,21 @@ test("container_template_export returns the YAML and exports a base-only custom 
 
 test("container_template_save exports the source container and writes it through the guest", async () => {
   const t = await harness({
-    containers: [{ containerName: "default", imageId: "ubuntu" }],
+    containers: [{
+      containerName: "default",
+      imageId: "ubuntu",
+      mounts: [
+        { kind: "project", projectName: "z" },
+        { kind: "project", projectName: "app" },
+        { kind: "project", projectName: "a" },
+        {
+          kind: "volume",
+          volume: "cache",
+          destination: "/cache",
+          mode: "read_write",
+        },
+      ],
+    }],
   });
   try {
     const result = (await toolHandlers.container_template_save(
@@ -516,6 +543,19 @@ test("container_template_save exports the source container and writes it through
     const yaml = Buffer.from(t.saved[0].content).toString("utf8");
     assert.match(yaml, /kind: dsh-podman\/container-template/);
     assert.match(yaml, /^ {2}image: ubuntu$/m);
+    // The saved document keeps the primary project first, then sorts the other
+    // projects and the volume like the export tool.
+    assert.deepEqual(parseContainerTemplate(yaml).spec.mounts, [
+      { kind: "project", project: "app", mode: "read_only" },
+      { kind: "project", project: "a", mode: "read_only" },
+      { kind: "project", project: "z", mode: "read_only" },
+      {
+        kind: "volume",
+        volume: "cache",
+        destination: "/cache",
+        mode: "read_write",
+      },
+    ]);
   } finally {
     await cleanup(t);
   }

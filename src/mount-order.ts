@@ -16,11 +16,17 @@ export function isPrimaryProjectMount(
     mount.project === mainProject;
 }
 
-// The mount fields an ordered list reads. The editor draft's MountInput and a
-// template's TemplateMountInput both satisfy it, so the editor and the template
-// preview share one ordering without either importing the other's module.
-export interface OrderedMount {
+// The fields a mount order reads. The editor draft's MountInput and a
+// template's TemplateMount both satisfy it, so the editor and the template
+// renderer share one ordering without either importing the other's module.
+export interface MountOrderKey {
   kind: string;
+  project?: string;
+  destination?: string;
+}
+
+// The mount fields an ordered editor list reads.
+export interface OrderedMount extends MountOrderKey {
   project: string;
   destination: string;
   mode: string;
@@ -32,7 +38,7 @@ export interface OrderedMount {
 // MOUNT_KIND_ORDER, which the template renderer uses too, and the primary
 // project mount is the one predicate both list and export use, so the list and
 // an exported template never disagree on which mount comes first.
-function mountRank(mount: OrderedMount, mainProject: string): number {
+function mountRank(mount: MountOrderKey, mainProject: string): number {
   if (isPrimaryProjectMount(mount, mainProject)) return 0;
   return 1 + mountKindRank(mount.kind);
 }
@@ -40,8 +46,27 @@ function mountRank(mount: OrderedMount, mainProject: string): number {
 // The path a mount sorts by inside its category: a project mounts at its
 // project path/name, while volumes, secrets and tmpfs mount at a destination
 // path.
-function mountSortPath(mount: OrderedMount): string {
-  return mount.kind === "project" ? mount.project : mount.destination;
+function mountSortPath(mount: MountOrderKey): string {
+  return mount.kind === "project"
+    ? mount.project ?? ""
+    : mount.destination ?? "";
+}
+
+// compareMountOrder is the one mount order the container editor and the
+// template renderer share: the main project mount first, then one category at a
+// time, sorted by project path for projects and by destination path for the
+// others. It returns 0 for mounts with the same rank and path, leaving stable
+// ties to the caller.
+export function compareMountOrder(
+  left: MountOrderKey,
+  right: MountOrderKey,
+  mainProject: string,
+): number {
+  const rank = mountRank(left, mainProject) - mountRank(right, mainProject);
+  if (rank !== 0) return rank;
+  const a = mountSortPath(left);
+  const b = mountSortPath(right);
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 // The mounts in the one order both the editors and a container block list them
@@ -55,14 +80,7 @@ export function orderedMounts<T extends OrderedMount>(
 ): { mount: T; index: number }[] {
   return mounts
     .map((mount, index) => ({ mount, index }))
-    .sort((left, right) => {
-      const rank = mountRank(left.mount, mainProject) -
-        mountRank(right.mount, mainProject);
-      if (rank !== 0) return rank;
-      // A stable sort keeps the draft order inside a category when two mounts
-      // share a path.
-      const a = mountSortPath(left.mount);
-      const b = mountSortPath(right.mount);
-      return a < b ? -1 : a > b ? 1 : 0;
-    });
+    .sort((left, right) =>
+      compareMountOrder(left.mount, right.mount, mainProject)
+    );
 }

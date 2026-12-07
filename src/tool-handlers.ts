@@ -25,7 +25,6 @@ import {
 import {
   exportContainerTemplate,
   parseContainerTemplate,
-  renderContainerTemplate,
 } from "./container-template.js";
 import { applyContainerTemplate } from "./template-apply.js";
 import {
@@ -382,7 +381,7 @@ export const toolHandlers: Record<
       binding,
       workspace.projectPath,
       name,
-      renderContainerTemplate(exported.template),
+      exported.yaml,
     );
     return { container: input.container, name, path };
   },

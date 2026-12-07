@@ -853,16 +853,26 @@ test("export still refuses a volume mount without a destination", () => {
   );
 });
 
-test("mounts group by the card kind order and keep their order within a kind", () => {
+test("mounts group by the card kind order and sort by path within a kind", () => {
   const { template, yaml } = exportContainerTemplate(
     {
       containerName: "dev",
       imageId: "ubuntu",
       mounts: [
         { kind: "tmpfs", destination: "/tmp/b" },
-        { kind: "volume", volume: "second", destination: "/second" },
+        {
+          kind: "volume",
+          volume: "second",
+          destination: "/second",
+          mode: "read_write",
+        },
         { kind: "secret", secret: "s", destination: "/s" },
-        { kind: "volume", volume: "first", destination: "/first" },
+        {
+          kind: "volume",
+          volume: "first",
+          destination: "/first",
+          mode: "read_only",
+        },
         { kind: "project", projectName: "z" },
         { kind: "tmpfs", destination: "/tmp/a" },
         { kind: "project", projectName: "a" },
@@ -871,34 +881,29 @@ test("mounts group by the card kind order and keep their order within a kind", (
     },
     [],
   );
-  assert.deepEqual(
-    template.spec.mounts.map((mount) => mount.kind),
-    [
-      "project",
-      "project",
-      "volume",
-      "volume",
-      "secret",
-      "tmpfs",
-      "tmpfs",
-    ],
-  );
-  assert.deepEqual(
-    template.spec.mounts.filter((mount) => mount.kind === "project").map(
-      (mount) => (mount.kind === "project" ? mount.project : ""),
-    ),
-    ["z", "a"],
-  );
-  assert.deepEqual(
-    template.spec.mounts.filter((mount) => mount.kind === "volume").map(
-      (mount) => (mount.kind === "volume" ? mount.volume : ""),
-    ),
-    ["second", "first"],
-  );
+  assert.deepEqual(template.spec.mounts, [
+    { kind: "project", project: "a", mode: "read_only" },
+    { kind: "project", project: "z", mode: "read_only" },
+    {
+      kind: "volume",
+      volume: "first",
+      destination: "/first",
+      mode: "read_only",
+    },
+    {
+      kind: "volume",
+      volume: "second",
+      destination: "/second",
+      mode: "read_write",
+    },
+    { kind: "secret", secret: "s", destination: "/s" },
+    { kind: "tmpfs", destination: "/tmp/a" },
+    { kind: "tmpfs", destination: "/tmp/b" },
+  ]);
   // The rendered document follows the same order, one mount at a time.
   assert.match(
     yaml,
-    /^  mounts:\n    - kind: project\n      project: z\n      mode: read_only\n    - kind: project\n      project: a\n      mode: read_only\n/m,
+    /^  mounts:\n    - kind: project\n      project: a\n      mode: read_only\n    - kind: project\n      project: z\n      mode: read_only\n    - kind: volume\n      volume: first\n/m,
   );
   assert.deepEqual(
     parseContainerTemplate(yaml).spec.mounts,
@@ -945,7 +950,7 @@ test("export starts a default container's mounts with its primary project mount"
   );
 });
 
-test("export keeps a named container's project mounts in order after the primary", () => {
+test("export keeps other projects sorted after the primary project", () => {
   const { template, yaml } = exportContainerTemplate(
     {
       containerName: "web",
@@ -965,11 +970,11 @@ test("export keeps a named container's project mounts in order after the primary
     template.spec.mounts.filter((mount) => mount.kind === "project").map(
       (mount) => (mount.kind === "project" ? mount.project : ""),
     ),
-    ["app", "z", "a"],
+    ["app", "a", "z"],
   );
   assert.match(
     yaml,
-    /^  mounts:\n    - kind: project\n      project: app\n      mode: read_only\n    - kind: project\n      project: z\n      mode: read_only\n    - kind: project\n      project: a\n      mode: read_only\n    - kind: volume\n/m,
+    /^  mounts:\n    - kind: project\n      project: app\n      mode: read_only\n    - kind: project\n      project: a\n      mode: read_only\n    - kind: project\n      project: z\n      mode: read_only\n    - kind: volume\n/m,
   );
   assert.deepEqual(
     parseContainerTemplate(yaml).spec.mounts,

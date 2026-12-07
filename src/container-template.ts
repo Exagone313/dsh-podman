@@ -17,11 +17,10 @@ import { parseAllDocuments } from "yaml";
 import { GIT_IDENTITY_KEYS } from "./container-env.js";
 import {
   defaultMountMode,
-  mountKindRank,
   normalizeMountKind,
   normalizeMountMode,
 } from "./mount-enums.js";
-import { isPrimaryProjectMount } from "./mount-order.js";
+import { compareMountOrder } from "./mount-order.js";
 import { portProtocolFromProto } from "./publish-port.js";
 
 export const TEMPLATE_VERSION = 1;
@@ -1045,8 +1044,9 @@ function exportMountDestination(
 // it runs from. The image is exported as the root base plus the recursive union
 // of packages minus the base's built-ins, so a custom image that only has base
 // packages exports as `image: <base>`. `mainProject` is the workspace's own
-// project name: the mount naming it is listed first, as the container editor
-// lists it, whatever order the container's mounts arrived in.
+// project name: that mount is listed first, other projects follow by path, and
+// the remaining kinds follow by destination path, matching the container
+// editor.
 export function exportContainerTemplate(
   container: {
     containerName: string;
@@ -1215,8 +1215,9 @@ function orderedStringMap(
 // two spaces per nesting level. Empty groups are omitted rather than written as
 // `{}` or `[]`; the parser fills them back in with their defaults. Only the
 // renderer is opinionated: parsing accepts flow style just as happily. When
-// `mainProject` is given, the mount naming it renders first, matching the
-// container editor.
+// `mainProject` is given, the mounts follow the container editor's order: that
+// project first, the other projects by path, then volumes, secrets and tmpfs by
+// destination path.
 export function renderContainerTemplate(
   template: ContainerTemplate,
   mainProject = "",
@@ -1264,21 +1265,18 @@ export function renderContainerTemplate(
 }
 
 // orderedTemplateMounts groups mounts the way the container editor lists them:
-// the workspace's primary project mount first, then project mounts, volumes,
-// secrets and tmpfs. The sort is stable, so mounts of one kind keep the order
-// they already had.
+// the workspace's primary project mount first, other projects by project path,
+// then volumes, secrets and tmpfs by destination path. The sort is stable, so
+// mounts with the same rank and path keep the order they already had.
 function orderedTemplateMounts(
   mounts: readonly TemplateMount[],
   mainProject: string,
 ): TemplateMount[] {
-  const rank = (mount: TemplateMount): number =>
-    isPrimaryProjectMount(mount, mainProject)
-      ? 0
-      : 1 + mountKindRank(mount.kind);
   return mounts
     .map((mount, index) => ({ mount, index }))
     .sort((left, right) =>
-      rank(left.mount) - rank(right.mount) || left.index - right.index
+      compareMountOrder(left.mount, right.mount, mainProject) ||
+      left.index - right.index
     )
     .map(({ mount }) => mount);
 }

@@ -83,11 +83,11 @@
     "@deepseek-ai/dsh-fs": "0.2.2-rc.5",
     "@deepseek-ai/dsh-subprocess": "0.2.2-rc.5",
     "@deepseek-ai/schemastery": "3.19.0",
-    "@types/node": "^26.6.6",
-    "@types/react": "^18.3.31",
-    "dprint": "0.65.0",
+    "@types/node": "^26.6.11",
+    "@types/react": "^18.3.32",
+    "dprint": "0.66.1",
     "esbuild": "^0.28.2",
-    "oxlint": "1.94.0",
+    "oxlint": "1.96.0",
     "typescript": "^7.0.2"
   },
   "engines": {

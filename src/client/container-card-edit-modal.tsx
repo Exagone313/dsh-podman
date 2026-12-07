@@ -45,8 +45,8 @@ export function ContainerEditModal(props: {
   projectName: string;
   projectsRoot: string;
   directoryPicker?: DirectoryPickerFace;
-  // A project mount the edit dialog forces read-write and non-removable, used by
-  // a template prefill.
+  // A project mount a default-container template prefill forces read-write and
+  // non-removable.
   forcedProject?: string;
   writable: boolean;
   // The row's draft and staged copy, so the dialog cannot drift from the row.

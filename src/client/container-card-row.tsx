@@ -129,7 +129,8 @@ export function ContainerRow(props: {
   // A draft from the Load template popup's Continue action, opened on the edit
   // dialog once. Nothing is saved until the dialog's Apply.
   prefill?: { token: number; config: ContainerConfig };
-  // The project mount the prefilled dialog forces read-write and non-removable.
+  // The project mount a default-container prefill forces read-write and
+  // non-removable.
   forcedProject?: string;
   // Called when the edit dialog closes, so the parent can drop a one-shot
   // prefill (and its forced mount) again.

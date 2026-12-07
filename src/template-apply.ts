@@ -4,10 +4,11 @@
 
 // Applying a container template: one create-or-replace request carrying the
 // template's image, environment, secrets, mounts and PATH additions, then the
-// template's ports published after the container exists. The workspace's own
-// project mount is always added, so a loaded template can never lock the
+// template's ports published after the container exists. The default container
+// always gets the workspace's own project mount first, so it can never lock the
 // session out of its own project; the template chooses its mode when it declares
-// the mount, and it is read-write only when the template omits it.
+// the mount, and it is read-write only when the template omits it. A named
+// container gets exactly the mounts the template writes.
 //
 // A workspace with no container gets its default container created. An existing
 // container is replaced through StartContainer: the mounts it is given replace
@@ -17,8 +18,7 @@
 
 import {
   type ContainerTemplate,
-  templateMountInputs,
-  withForcedProjectMount,
+  templateMountsForTarget,
 } from "./container-template.js";
 import { mergeDefaultEnv } from "./container-env.js";
 import { grpc } from "./grpc/runtime-client.js";
@@ -61,8 +61,10 @@ export async function applyContainerTemplate(
 ): Promise<TemplateApplyResult> {
   const { template } = options;
   const projectsRoot = resolver.getConfig().projectsRoot;
-  const mounts = withForcedProjectMount(
-    templateMountInputs(template),
+  const target = options.container ?? "default";
+  const mounts = templateMountsForTarget(
+    template,
+    target,
     options.projectName,
   ).map((mount) => mountInputToProto(mount, projectsRoot));
   const payload: Record<string, unknown> = {
@@ -85,7 +87,6 @@ export async function applyContainerTemplate(
   }
   if (template.spec.paths.length > 0) payload.paths = template.spec.paths;
 
-  const target = options.container ?? "default";
   const exists = await workspaceExists(resolver, options.workspaceSlug);
   let row: any;
   if (!exists) {

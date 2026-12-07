@@ -855,7 +855,6 @@ function TemplateDetailsModal(props: {
         setDraft((previous) =>
           previous ??
             templateConfigForEditor(inspected.template, inspected.imageId, {
-              workspaceProject: workspace.projectName,
               defaultEnv: defaultEnvRef.current,
             })
         );

@@ -16,8 +16,7 @@ import {
   effectiveImage,
   parseContainerTemplate,
   type TemplateMountInput,
-  templateMountInputs,
-  withForcedProjectMount,
+  templateMountsForTarget,
 } from "./container-template.js";
 import type {
   MountFact,
@@ -65,10 +64,12 @@ export async function readTemplateLoadSummary(
       request.template,
     );
     const template = parseContainerTemplate(file.yaml);
-    // The staged mounts are exactly what applyContainerTemplate sends: the
-    // template's own list plus the forced workspace project mount first.
-    const staged = withForcedProjectMount(
-      templateMountInputs(template),
+    // The staged mounts are exactly what applyContainerTemplate sends for this
+    // target: the template's own list, with the workspace project mount forced
+    // first only for the default container.
+    const staged = templateMountsForTarget(
+      template,
+      request.container,
       workspace.projectName,
     );
     const current = await readCurrentContainer(
@@ -224,8 +225,12 @@ function removalCounts(
   }
   const stagedKeys = new Set(staged.map(stagedMountKey));
   const currentMounts = Array.isArray(current.mounts) ? current.mounts : [];
-  const mounts =
-    currentMounts.filter((mount) => !stagedKeys.has(currentMountKey(mount)))
+  // An empty staged list means the template declared no mounts: the group is
+  // not replaced, so the current mounts stay. This matches the apply, whose
+  // request omits the mounts field when the template declares none.
+  const mounts = staged.length === 0
+    ? 0
+    : currentMounts.filter((mount) => !stagedKeys.has(currentMountKey(mount)))
       .length;
   const env = removedKeys(current.env, template.spec.env, seededEnv);
   const secretEnv = removedKeys(current.secretEnv, template.spec.secretEnv);

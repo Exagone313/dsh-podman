@@ -604,7 +604,7 @@ spec:
   }
 });
 
-test("apply forces the workspace project mount on a named container", async () => {
+test("apply keeps a named container's template mounts", async () => {
   const t = await harness({
     containers: [{ name: "default" }, { name: "dev" }],
   });
@@ -627,10 +627,6 @@ spec:
     });
     const start = t.calls.find(([method]) => method === "startContainer");
     assert.deepEqual(start?.[1].mounts, [{
-      projectName: "app",
-      kind: "MOUNT_KIND_PROJECT",
-      mode: "MOUNT_MODE_READ_WRITE",
-    }, {
       projectName: "",
       kind: "MOUNT_KIND_VOLUME",
       mode: "MOUNT_MODE_READ_WRITE",

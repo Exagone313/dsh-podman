@@ -15,6 +15,7 @@ import {
   type TemplateResume,
 } from "./container-card-templates.js";
 import type { TemplateSource } from "./container-template-ui.js";
+import { replaceDialogConfig } from "./container-card-create-config.js";
 import { countLabel } from "./container-card-shared.js";
 import { scopedActionKey } from "./card-protocol.js";
 import {
@@ -483,7 +484,14 @@ export function WorkspaceSection(props: {
             setEditPrefill({
               container,
               token: editToken.current,
-              config,
+              // The template draft carries exactly the template's mounts; a
+              // replace onto the default container adds the workspace project
+              // mount first, while a named target keeps the draft as written.
+              config: replaceDialogConfig(
+                config,
+                container,
+                workspace.projectName,
+              ),
               ...(source === undefined ? {} : { source }),
             });
           }

@@ -1400,10 +1400,11 @@ export interface TemplateMountInput {
   secret: string;
 }
 
-// templateMountInputs converts a template's mounts to that shared shape. Project
-// and volume mounts keep their mode, secret mounts carry no mode, and tmpfs
-// mounts are read-write. Every load then forces the workspace project mount with
-// withForcedProjectMount, whatever container it targets.
+// templateMountInputs converts a template's mounts to that shared shape exactly
+// as the template writes them. Project and volume mounts keep their mode, secret
+// mounts carry no mode, and tmpfs mounts are read-write. Use
+// templateMountsForTarget to add the default container's workspace project
+// mount.
 export function templateMountInputs(
   template: ContainerTemplate,
 ): TemplateMountInput[] {
@@ -1444,11 +1445,10 @@ function mountInput(
 }
 
 // withForcedProjectMount makes the workspace's own project mount the first mount,
-// silently replacing any same-project entry the template carried. Every loaded
-// template stages it whatever container it targets: the container's project
-// directory is what every tool operates on. The template still chooses the
-// mount's mode when it declares it; a template that omits the mount gets the
-// read-write default.
+// silently replacing any same-project entry the mount list carried. It is used
+// for the default container, whose project directory is what every tool
+// operates on. The template still chooses the mount's mode when it declares it;
+// a template that omits the mount gets the read-write default.
 export function withForcedProjectMount(
   mounts: readonly TemplateMountInput[],
   workspaceProject: string,
@@ -1469,4 +1469,20 @@ export function withForcedProjectMount(
     !(mount.kind === "project" && mount.project === project)
   );
   return [mountInput("project", project, "", mode), ...rest];
+}
+
+// templateMountsForTarget applies the one target-sensitive mount rule: the
+// default container always stages the workspace project mount first (keeping a
+// mode the template declared or defaulting to read-write), while a named
+// container gets exactly the mounts the template writes. A named template that
+// omits the workspace project mount therefore adds nothing.
+export function templateMountsForTarget(
+  template: ContainerTemplate,
+  container: string,
+  workspaceProject: string,
+): TemplateMountInput[] {
+  const mounts = templateMountInputs(template);
+  return container === "default"
+    ? withForcedProjectMount(mounts, workspaceProject)
+    : mounts;
 }

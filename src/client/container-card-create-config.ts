@@ -3,12 +3,11 @@
 // SPDX-License-Identifier: MIT
 
 // The draft a Create/Add dialog opens on, kept out of the React component so the
-// named/default distinction can be tested. A template draft already carries the
-// workspace's own project mount from templateConfigForEditor; this helper is the
-// create editor's own path: the default container re-forces that mount and locks
-// it, while a named draft opens with exactly the mounts it was given — the
-// template's own, or the plain Add default — and only the default row is
-// non-removable.
+// named/default distinction can be tested. A template draft carries exactly the
+// mounts the template writes; this helper is the create editor's own path: the
+// default container adds the workspace project mount first and locks it, while a
+// named draft opens with exactly the mounts it was given — the template's own,
+// or the plain Add default — and only the default row is non-removable.
 
 import { withForcedProjectMount } from "../container-template.js";
 import { mergeDefaultEnv } from "../container-env.js";
@@ -74,11 +73,10 @@ export function initialConfig(
   };
 }
 
-// createDialogConfig is the draft the dialog actually opens on. The default
-// container re-forces the workspace's own project mount first, keeping the mode
-// a template declared for it and adding it read-write only when it is absent. A
-// named container keeps exactly the mounts it was given; a template draft has
-// already staged the workspace project mount, without locking its row.
+// createDialogConfig is the draft the create dialog actually opens on. The
+// default container adds the workspace's own project mount first, keeping the
+// mode a template declared for it and adding it read-write only when it is
+// absent. A named container keeps exactly the mounts it was given.
 export function createDialogConfig(
   base: CreateDraft,
   named: boolean,
@@ -88,4 +86,18 @@ export function createDialogConfig(
     ...base,
     mounts: withForcedProjectMount(base.mounts, workspaceProject),
   };
+}
+
+// replaceDialogConfig is the draft a template-sourced replace editor opens on.
+// A named target keeps exactly the mounts the template wrote; the default
+// container adds the workspace project mount first, the same way the create
+// editor does.
+export function replaceDialogConfig<T extends CreateDraft>(
+  base: T,
+  container: string,
+  workspaceProject: string,
+): T {
+  return container === "default"
+    ? { ...base, mounts: withForcedProjectMount(base.mounts, workspaceProject) }
+    : base;
 }

@@ -16,7 +16,6 @@ import {
   type TemplateMountInput,
   templateMountInputs,
   type TemplatePort,
-  withForcedProjectMount,
 } from "../container-template.js";
 import type { TemplateInspectionView } from "./template-protocol.js";
 import type { Translate } from "./locales.js";
@@ -652,29 +651,30 @@ export function templateProjectChecksEqual(
 }
 
 // templateConfigForEditor is the draft the details popup seeds and Continue
-// hands to the create or edit editor. The workspace's own project mount is
-// always staged first, whatever container the template targets: a template that
-// declares it keeps its mode, and one that omits it gets read-write. The
-// environment is the same one a hand-created container opens on: the
-// workspace's default environment (the create dialog's own merge), then, for a
-// replace, the container's current values, then the template's own — each later
-// layer wins key by key, so a template never loses a default it does not
-// mention and an export/edit round trip reproduces the container's environment.
-// The draft is ordered the way the editor lists it, and it is exactly what Apply
-// sends. A new container stages the template's ports for the create to publish;
-// a replace keeps the container's current ports instead because the host
-// publishes the template's after the editor's own Apply, and the template's
-// image and every other field it defines replace the current ones while the
-// fields it omits are shown as they currently are.
+// hands to the create or edit editor. The mounts are exactly the ones the
+// template writes, in its order; nothing is synthesised here. The create
+// editor adds the workspace project mount for the default container, and a
+// template-sourced replace does the same for a default target, while a named
+// target keeps the template's mounts. The environment is the same one a
+// hand-created container opens on: the workspace's default environment (the
+// create dialog's own merge), then, for a replace, the container's current
+// values, then the template's own — each later layer wins key by key, so a
+// template never loses a default it does not mention and an export/edit round
+// trip reproduces the container's environment. The draft is ordered the way the
+// editor lists it, and it is exactly what Apply sends. A new container stages
+// the template's ports for the create to publish; a replace keeps the
+// container's current ports instead because the host publishes the template's
+// after the editor's own Apply, and the template's image and every other field
+// it defines replace the current ones while the fields it omits are shown as
+// they currently are.
 export function templateConfigForEditor(
   template: ContainerTemplate,
   imageId: string,
   options: {
-    workspaceProject: string;
     defaultEnv?: Record<string, string>;
     // The chosen container's configuration, for a replace.
     current?: TemplateCurrentConfig;
-  },
+  } = {},
 ): TemplateEditorConfig {
   const current = options.current;
   // The layers are applied in precedence order: defaults first, then a
@@ -691,10 +691,7 @@ export function templateConfigForEditor(
     return {
       image: imageId,
       env,
-      mounts: withForcedProjectMount(
-        templateMountInputs(template),
-        options.workspaceProject,
-      ),
+      mounts: templateMountInputs(template),
       paths: [...template.spec.paths],
       secretEnv: { ...template.spec.secretEnv },
       ports: template.spec.ports.map((port) => ({
@@ -709,12 +706,9 @@ export function templateConfigForEditor(
   return {
     image: imageId,
     env,
-    mounts: withForcedProjectMount(
-      template.spec.mounts.length > 0
-        ? templateMountInputs(template)
-        : [...current.mounts],
-      options.workspaceProject,
-    ),
+    mounts: template.spec.mounts.length > 0
+      ? templateMountInputs(template)
+      : [...current.mounts],
     paths: template.spec.paths.length > 0
       ? [...template.spec.paths]
       : [...current.paths],

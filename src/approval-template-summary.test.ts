@@ -212,7 +212,7 @@ test("the provider summarizes a develop-like template and its zero removals", as
   }
 });
 
-test("the provider forces the workspace project mount on a named target", async () => {
+test("the provider keeps a named target's template mounts", async () => {
   const t = await harness({
     containers: [{
       workspaceSlug: WORKSPACE_ID,
@@ -241,10 +241,55 @@ spec:
       container: "dev",
       cwd: t.project,
     });
+    assert.deepEqual(summary?.mounts, []);
+    // No mounts are sent, so the existing named container keeps its own.
+    assert.equal(summary?.removals.mounts, 0);
+  } finally {
+    await cleanup(t);
+  }
+});
+
+test("the provider keeps a named target's declared mounts in order", async () => {
+  const t = await harness({
+    containers: [{
+      workspaceSlug: WORKSPACE_ID,
+      containerName: "dev",
+      mounts: [{
+        projectName: "extra",
+        kind: "MOUNT_KIND_PROJECT",
+        mode: "MOUNT_MODE_READ_ONLY",
+      }],
+      env: {},
+      secretEnv: {},
+      paths: [],
+    }],
+  });
+  try {
+    await writeFile(
+      join(t.project, ".dsh-podman", "named.yml"),
+      `version: 1
+kind: dsh-podman/container-template
+spec:
+  image: alpine
+  mounts:
+    - {kind: volume, volume: cache, destination: /cache, mode: read_write}
+    - {kind: project, project: app, mode: read_only}
+`,
+    );
+    const summary = await readTemplateLoadSummary(t.resolver, t.root, {
+      template: "named",
+      container: "dev",
+      cwd: t.project,
+    });
     assert.deepEqual(summary?.mounts, [
-      { kind: "project", source: "app", readOnly: false },
+      {
+        kind: "volume",
+        source: "cache",
+        destination: "/cache",
+        readOnly: false,
+      },
+      { kind: "project", source: "app", readOnly: true },
     ]);
-    // The existing named container's unrelated project mount is replaced.
     assert.equal(summary?.removals.mounts, 1);
   } finally {
     await cleanup(t);

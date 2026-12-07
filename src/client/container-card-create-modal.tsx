@@ -244,8 +244,8 @@ export function CreateContainerModal(props: {
           directoryPicker={directoryPicker}
           mainProject={workspace.projectName}
           // The workspace's default container always keeps its main project
-          // mount, so Create greys out its Remove; a named container (Add) keeps
-          // the mounts it was given, the seeded project one included.
+          // mount, so Create greys out its Remove; a named container (Add)
+          // keeps exactly the mounts it was given.
           primaryProject={named ? (forcedProject ?? "") : workspace.projectName}
           onCreateVolume={createVolume}
           onCreateSecret={onCreateSecret}

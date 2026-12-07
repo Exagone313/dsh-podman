@@ -75,7 +75,7 @@ jobs:
           cache: false
       - name: Install buf
         run: |
-          go install github.com/bufbuild/buf/cmd/buf@v1.75.0
+          go install github.com/bufbuild/buf/cmd/buf@v1.76.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Check the schema and the generated bindings
         run: make proto-check

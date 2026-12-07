@@ -16,7 +16,8 @@ import {
 } from "./container-card-mount-sources.js";
 import { imageSelect } from "./container-card-styles.js";
 import { ROW_LIST_CLASS } from "./container-card-table-styles.js";
-import { mountInputsEqual, recordsEqual } from "./container-card-config.js";
+import { mountInputsEqual } from "./mount-identity.js";
+import { recordsEqual } from "./container-card-config.js";
 import { type MountInput } from "./container-card-controller.js";
 import { DirectoryPickerModal } from "./container-card-directory.js";
 import { type DirectoryPickerFace } from "./directory-picker.js";

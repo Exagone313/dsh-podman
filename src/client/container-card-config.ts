@@ -8,6 +8,7 @@
 // so the two halves cannot drift.
 
 import type { ContainerView, MountInput } from "./card-protocol.js";
+import { mountKey, mountsEqual } from "./mount-identity.js";
 import { mountViewToInput } from "./container-card-shared.js";
 import type { ContainerPluginKey } from "./locales.js";
 
@@ -59,31 +60,6 @@ export function recordsEqual(
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length &&
     keys.every((key) => a[key] === b[key]);
-}
-
-// The identity a mount keeps across an edit: its source and destination, but
-// not its mode, which the row changes in place.
-export function mountKey(mount: MountInput): string {
-  if (mount.kind === "tmpfs") return `tmpfs|${mount.destination}`;
-  if (mount.kind === "volume") {
-    return `volume|${mount.volume}|${mount.destination}`;
-  }
-  if (mount.kind === "secret") {
-    return `secret|${mount.secret}|${mount.destination}`;
-  }
-  return `project|${mount.project}|${mount.destination}`;
-}
-
-export function mountInputsEqual(a: MountInput, b: MountInput): boolean {
-  return mountKey(a) === mountKey(b) && a.mode === b.mode;
-}
-
-export function mountsEqual(
-  a: readonly MountInput[],
-  b: readonly MountInput[],
-): boolean {
-  return a.length === b.length &&
-    a.every((mount, index) => mountInputsEqual(mount, b[index]));
 }
 
 export function pathsEqual(

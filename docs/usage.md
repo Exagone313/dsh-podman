@@ -822,10 +822,11 @@ running-container count, and **Add container** / **Remove containers** with the
 same confirmations. Each row carries the container's name, state and age and the
 same labelled fields as the settings card — environment and secret environment
 variables, mounts, PATH additions and published ports — with **Edit**,
-**Recreate** and **Remove**. A **More settings…** button in the header opens
-this plugin's settings card — under **Plugins** → **Installed** — when the
-harness serves the **Plugins** panel; without it the button is hidden. Images,
-storage, defaults and the version status stay on that settings card.
+**Recreate** and **Remove**. A **Reload this view** button at the bottom
+re-reads the snapshot. A **More settings…** button in the header opens this
+plugin's settings card — under **Plugins** → **Installed** — when the harness
+serves the **Plugins** panel; without it the button is hidden. Images, storage,
+defaults and the version status stay on that settings card.
 
 ## Podman operator mode
 

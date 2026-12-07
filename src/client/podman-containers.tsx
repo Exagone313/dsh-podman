@@ -27,7 +27,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type {} from "@deepseek-ai/dsh-client-ui-sidebar-right/client";
-import { hint } from "./container-card-styles.js";
+import { actionRow, hint } from "./container-card-styles.js";
 import type {
   ContainerCardFace,
   WorkspaceView,
@@ -234,9 +234,26 @@ export function PodmanContainers(
             extraAction={settingsAction}
           />
         )}
+      <div style={RELOAD_FOOTER_STYLE}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={state.busy}
+          onClick={props.reload}
+        >
+          {state.busy ? t("busy") : t("reload")}
+        </Button>
+      </div>
     </section>
   );
 }
+
+// The reload sits under the pane's content, matching the settings page's
+// footer rather than competing with the workspace header's actions.
+const RELOAD_FOOTER_STYLE: React.CSSProperties = {
+  ...actionRow,
+  marginTop: "10px",
+};
 
 // The pending notice keeps the pane's hint typography but drops the paragraph's
 // own margins, so the Retry action sits right below it.

@@ -27,27 +27,28 @@ export interface OrderedMount {
 }
 
 // The category a mount sorts under in an ordered mounts list: the workspace's
-// main project mount first, then read-write projects, read-only projects,
-// read-write volumes, read-only volumes, secrets and tmpfs. The kind order comes
-// from MOUNT_KIND_ORDER, which the template renderer uses too, and the primary
+// main project mount first, then other projects, volumes, secrets and tmpfs.
+// Project and volume modes do not affect the order. The kind order comes from
+// MOUNT_KIND_ORDER, which the template renderer uses too, and the primary
 // project mount is the one predicate both list and export use, so the list and
 // an exported template never disagree on which mount comes first.
 function mountRank(mount: OrderedMount, mainProject: string): number {
   if (isPrimaryProjectMount(mount, mainProject)) return 0;
-  const kind = mountKindRank(mount.kind);
-  // Only projects and volumes have a mode to split by; a secret and a tmpfs
-  // carry one fixed mode, so their single slot leaves a gap that changes
-  // nothing.
-  const mode = mount.kind === "project" || mount.kind === "volume"
-    ? (mount.mode === "read_write" ? 0 : 1)
-    : 0;
-  return 1 + kind * 2 + mode;
+  return 1 + mountKindRank(mount.kind);
+}
+
+// The path a mount sorts by inside its category: a project mounts at its
+// project path/name, while volumes, secrets and tmpfs mount at a destination
+// path.
+function mountSortPath(mount: OrderedMount): string {
+  return mount.kind === "project" ? mount.project : mount.destination;
 }
 
 // The mounts in the one order both the editors and a container block list them
-// in: one category at a time, sorted by mounted path inside the category. Each
-// entry keeps the index it has in the draft, so an edit or a removal still
-// targets the entry behind the row.
+// in: the main project mount first, then one category at a time, sorted by
+// project path for projects and by destination path for the others. Each entry
+// keeps the index it has in the draft, so an edit or a removal still targets the
+// entry behind the row.
 export function orderedMounts<T extends OrderedMount>(
   mounts: readonly T[],
   mainProject: string,
@@ -59,9 +60,9 @@ export function orderedMounts<T extends OrderedMount>(
         mountRank(right.mount, mainProject);
       if (rank !== 0) return rank;
       // A stable sort keeps the draft order inside a category when two mounts
-      // share a destination.
-      const a = left.mount.destination;
-      const b = right.mount.destination;
+      // share a path.
+      const a = mountSortPath(left.mount);
+      const b = mountSortPath(right.mount);
       return a < b ? -1 : a > b ? 1 : 0;
     });
 }

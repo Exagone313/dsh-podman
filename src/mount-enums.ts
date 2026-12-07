@@ -22,9 +22,8 @@ const KIND_FROM_PROTO: Record<string, string> = {
 };
 
 // The order the container editor's mounts list shows the kinds in: project
-// mounts first, then volumes, secrets and tmpfs. The list further splits
-// projects and volumes by mode, and the container-template renderer uses this
-// kind order alone, keeping the existing sequence within a kind.
+// mounts first, then volumes, secrets and tmpfs. The container-template renderer
+// uses this kind order alone, keeping the existing sequence within a kind.
 export const MOUNT_KIND_ORDER = [
   "project",
   "volume",

@@ -157,6 +157,7 @@ export type ContainerPluginKey =
   | "customImagesTitle"
   | "noCustomImages"
   | "parentImage"
+  | "unusedImage"
   | "cancel"
   | "removeTag"
   | "envTitle"
@@ -571,6 +572,7 @@ export const en: Record<ContainerPluginKey, string> = {
   customImagesTitle: "Custom images",
   noCustomImages: "No custom images.",
   parentImage: "Parent image",
+  unusedImage: "Unused",
   cancel: "Cancel",
   removeTag: "Remove",
   envTitle: "Environment variables",
@@ -988,6 +990,7 @@ export const zh: Record<ContainerPluginKey, string> = {
   customImagesTitle: "自定义镜像",
   noCustomImages: "无自定义镜像。",
   parentImage: "父镜像",
+  unusedImage: "未使用",
   cancel: "取消",
   removeTag: "移除",
   envTitle: "环境变量",

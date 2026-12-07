@@ -388,6 +388,7 @@ export function ContainerCard(props: ContainerCardProps): ReactNode {
         <ImagesSection
           t={t}
           images={state.images}
+          containers={state.containers}
           busy={state.busy}
           pendingActions={state.pendingActions}
           defaultImage={state.defaultImage}

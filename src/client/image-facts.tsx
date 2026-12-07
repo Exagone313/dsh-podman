@@ -87,6 +87,8 @@ export function ImageFacts(props: {
   packages?: readonly string[] | undefined;
   // Whether this is the plugin's default image, which carries its own pill.
   isDefault?: boolean;
+  // Whether no container, default or parent image uses this image.
+  isUnused?: boolean;
   // The image's own controls, at the line's right end.
   actions?: ReactNode;
 }): ReactNode {
@@ -99,6 +101,7 @@ export function ImageFacts(props: {
     source,
     packages,
     isDefault,
+    isUnused,
     actions,
   } = props;
   return (
@@ -111,6 +114,9 @@ export function ImageFacts(props: {
             tone={imageStatusTone(status)}
             label={imageStatusLabel(t, status)}
           />
+          {isUnused === true
+            ? <StatusChip tone="muted" label={t("unusedImage")} />
+            : null}
         </div>
         {actions === undefined ? null : <div style={rowActions}>{actions}</div>}
       </div>

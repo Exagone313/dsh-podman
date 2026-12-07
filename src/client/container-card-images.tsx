@@ -39,10 +39,12 @@ function ImageBlock(props: {
   defaultImage: string;
   // The plugin's active locale, for the build time's relative wording.
   locale: string;
+  // Whether no container, default or parent image uses this image.
+  unused: boolean;
   // The image's non-destructive actions (Build/Pull/Rebuild, Set default).
   actions: ReactNode;
 }): ReactNode {
-  const { t, image, defaultImage, locale, actions } = props;
+  const { t, image, defaultImage, locale, unused, actions } = props;
   // The upstream image a base image is built from lives in `primitive`, while a
   // custom image names its parent; both are the image this one descends from.
   const source = image.parent !== "" ? image.parent : image.primitive;
@@ -56,6 +58,7 @@ function ImageBlock(props: {
       source={source}
       packages={image.packages}
       isDefault={image.imageId === defaultImage}
+      isUnused={unused}
       actions={actions}
     />
   );
@@ -70,6 +73,7 @@ export function ImageItem(props: {
   defaultImage: string;
   locale: string;
   last: boolean;
+  unused: boolean;
   pendingActions: readonly string[];
   onRemove: (imageId: string) => void;
   onRebuild: (imageId: string) => void;
@@ -81,6 +85,7 @@ export function ImageItem(props: {
     defaultImage,
     locale,
     last,
+    unused,
     pendingActions,
     onRemove,
     onRebuild,
@@ -99,6 +104,7 @@ export function ImageItem(props: {
         image={image}
         defaultImage={defaultImage}
         locale={locale}
+        unused={unused}
         actions={
           <>
             <ConfirmButton
@@ -177,6 +183,7 @@ export function BaseImageRow(props: {
         image={image}
         defaultImage={defaultImage}
         locale={locale}
+        unused={false}
         actions={
           <>
             {pull

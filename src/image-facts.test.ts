@@ -28,6 +28,12 @@ test("ImageFacts states the facts every image block shares", (t) => {
     source,
     /<StatusChip\s+tone=\{imageStatusTone\(status\)\}\s+label=\{imageStatusLabel\(t, status\)\}\s+\/>/,
   );
+  // A custom image no container, default or parent image uses carries a muted
+  // Unused chip beside its status chip.
+  assert.match(
+    source,
+    /isUnused === true\s+\? <StatusChip tone="muted" label=\{t\("unusedImage"\)\} \/>\s+: null/,
+  );
   assert.match(
     source,
     /isDefault === true \? <Pill>\{t\("defaultImage"\)\}<\/Pill> : null/,
@@ -91,7 +97,13 @@ test("the settings images tab renders the shared facts", (t) => {
   assert.match(block, /source=\{source\}/);
   assert.match(block, /packages=\{image\.packages\}/);
   assert.match(block, /isDefault=\{image\.imageId === defaultImage\}/);
+  assert.match(block, /isUnused=\{unused\}/);
   assert.match(block, /actions=\{actions\}/);
+  // The custom row receives its used flag from the Images section, while base
+  // images pass false and never show the chip.
+  assert.match(source, /unused: boolean;/);
+  assert.match(source, /unused=\{unused\}/);
+  assert.match(source, /unused=\{false\}/);
   // The block no longer renders facts itself, so the popup and the tab cannot
   // drift apart.
   assert.doesNotMatch(block, /<StatusChip/);

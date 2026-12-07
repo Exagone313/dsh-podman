@@ -27,7 +27,12 @@ import {
   hint,
 } from "./container-card-styles.js";
 import { bareActionKey } from "./card-protocol.js";
-import { type CacheView, type ImageView } from "./container-card-controller.js";
+import {
+  type CacheView,
+  type ContainerView,
+  type ImageView,
+} from "./container-card-controller.js";
+import { imageReferences } from "../image-use.js";
 import { NS } from "./locales.js";
 import { type TranslateNS } from "@deepseek-ai/dsh-client-ui-slots";
 import {
@@ -39,6 +44,7 @@ import { type ReactNode, useState } from "react";
 export function ImagesSection(props: {
   t: TranslateNS<typeof NS>;
   images: readonly ImageView[];
+  containers: readonly ContainerView[];
   busy: boolean;
   pendingActions: readonly string[];
   defaultImage: string;
@@ -60,6 +66,7 @@ export function ImagesSection(props: {
   const {
     t,
     images,
+    containers,
     busy,
     pendingActions,
     defaultImage,
@@ -92,6 +99,7 @@ export function ImagesSection(props: {
     baseCount: baseImageCount,
     customCount: customImageCount,
   } = imageCardRows(images);
+  const usedImages = imageReferences(images, containers, defaultImage);
   // Rebuilding covers every image, so it acts on the image set as a whole and
   // stays on the tab's toolbar; building makes a custom image, so its action
   // lives on that card's own title row instead.
@@ -204,6 +212,7 @@ export function ImagesSection(props: {
                   defaultImage={defaultImage}
                   locale={locale}
                   last={index === customImages.length - 1}
+                  unused={!usedImages.has(image.imageId)}
                   pendingActions={pendingActions}
                   onRemove={onRemoveImage}
                   onRebuild={onRebuildImage}

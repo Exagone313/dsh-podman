@@ -37,6 +37,7 @@ import { ImageFacts } from "./image-facts.js";
 import { Chip, DialogGroup, ImageRow } from "./container-card-shared.js";
 import { ROW_LIST_CLASS } from "./container-card-table-styles.js";
 import {
+  firstMissingVolumeName,
   type TemplateBlockReason,
   templateBlockReason,
   templateChoiceActionable,
@@ -1165,6 +1166,7 @@ function TemplateDetailsModal(props: {
       projects: validProjects,
     });
   const missingCount = missingReferences.length;
+  const volumeCreateName = firstMissingVolumeName(missingReferences);
   const block = templateBlockReason({
     inspection,
     draftImage: draft?.image ?? "",
@@ -1687,6 +1689,7 @@ function TemplateDetailsModal(props: {
         open={volumeCreateOpen}
         busy={busy}
         writable={writable}
+        initialName={volumeCreateName}
         onCreate={(name) => {
           void createVolume(name);
         }}

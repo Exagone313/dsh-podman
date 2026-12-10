@@ -570,6 +570,21 @@ export function templateDraftMissingReferences(
   return missing;
 }
 
+// firstMissingVolumeName is the volume the popup's Create volume form should
+// suggest: the first missing, non-empty volume in the draft's reference order.
+// An empty reference is a choice still to make, so it never pre-fills the form;
+// no missing volume leaves the input empty for a new name.
+export function firstMissingVolumeName(
+  missing: readonly TemplateDraftReference[],
+): string {
+  for (const reference of missing) {
+    if (reference.kind === "volume" && reference.name !== "") {
+      return reference.name;
+    }
+  }
+  return "";
+}
+
 // templateProjectPathDecision validates a typed project reference the way the
 // mount editor does: lexical shape first, then the host's directory listing of
 // the path under the projects root. The listing is injected so this decision is

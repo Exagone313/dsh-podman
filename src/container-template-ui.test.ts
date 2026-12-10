@@ -23,6 +23,7 @@ import {
 } from "./client/container-card-create-config.js";
 import { isPrimaryProjectMount } from "./mount-order.js";
 import {
+  firstMissingVolumeName,
   invalidTemplateReason,
   missingSecretNames,
   templateBlockReason,
@@ -33,6 +34,7 @@ import {
   templateDisplayName,
   templateDraftImageFacts,
   templateDraftMissingReferences,
+  type TemplateDraftReference,
   templateDraftReferences,
   type TemplateEditorConfig,
   templateImageAction,
@@ -1399,6 +1401,12 @@ test("the popup offers storage creation only for a matching mount", (t) => {
   assert.match(details, /actions=\{mountActions\}/);
   assert.match(details, /<CreateVolumeModal/);
   assert.match(details, /<SecretModal/);
+  // The create-volume form opens on the first missing, non-empty volume.
+  assert.match(
+    details,
+    /const volumeCreateName = firstMissingVolumeName\(missingReferences\);/,
+  );
+  assert.match(details, /initialName=\{volumeCreateName\}/);
   // Both dialogs are openable only through the existing creators, and both
   // actions are disabled while the session cannot write or is busy.
   assert.match(details, /void createVolume\(name\)/);
@@ -2908,4 +2916,37 @@ test("both template popups pin a scrolling body inside a capped dialog", (t) => 
   );
   assert.match(body, /min-height:\s*0/);
   assert.match(body, /overflow-y:\s*auto/);
+});
+
+test("the first missing volume is the one the create form suggests", () => {
+  const missing: TemplateDraftReference[] = [
+    { kind: "secret", name: "token" },
+    { kind: "volume", name: "" },
+    { kind: "project", name: "app", mountIndex: 0 },
+    { kind: "volume", name: "cache", mountIndex: 1 },
+    { kind: "volume", name: "data", mountIndex: 2 },
+  ];
+  assert.equal(firstMissingVolumeName(missing), "cache");
+  assert.equal(
+    firstMissingVolumeName(
+      missing.filter((reference) =>
+        reference.kind !== "volume" || reference.name === ""
+      ),
+    ),
+    "",
+  );
+});
+
+test("the create-volume form adopts its opening suggestion", (t) => {
+  const modal = clientSource("container-card-create-volume.tsx");
+  if (modal === undefined) {
+    t.skip("not a source checkout");
+    return;
+  }
+  assert.match(modal, /initialName\?: string;/);
+  assert.match(modal, /const wasOpen = useRef\(false\);/);
+  assert.match(
+    modal,
+    /if \(open && !wasOpen\.current && initialName !== undefined\) \{\s*setName\(initialName\);/,
+  );
 });

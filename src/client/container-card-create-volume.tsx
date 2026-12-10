@@ -13,18 +13,37 @@ import { hint } from "./container-card-styles.js";
 import { createdName } from "./container-card-names.js";
 import type { Translate } from "./locales.js";
 import { Button, Input, Modal } from "@deepseek-ai/dsh-client-ui-primitives";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 export function CreateVolumeModal(props: {
   t: Translate;
   open: boolean;
   busy: boolean;
   writable: boolean;
+  // The name the form opens with, when its caller has one to suggest.
+  initialName?: string;
   onCreate: (name: string) => void;
   onClose: () => void;
 }): ReactNode {
-  const { t, open, busy, writable, onCreate, onClose } = props;
-  const [name, setName] = useState("");
+  const {
+    t,
+    open,
+    busy,
+    writable,
+    initialName,
+    onCreate,
+    onClose,
+  } = props;
+  const [name, setName] = useState(initialName ?? "");
+  // Seed a suggested name on every opening, but never replace what the user has
+  // typed if a snapshot refresh changes the suggestion while it is open.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpen.current && initialName !== undefined) {
+      setName(initialName);
+    }
+    wasOpen.current = open;
+  }, [open, initialName]);
   const volumeId = useId();
   const canCreate = createdName(name) !== undefined;
   const submit = (): void => {

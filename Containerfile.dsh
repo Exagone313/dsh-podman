@@ -13,12 +13,14 @@ ENV DO_NOT_TRACK=1
 ENV DSH_TELEMETRY_MODE=DISABLED
 ENV DSH_TELEMETRY_OTLP_URL=https://dsh-telemetry-disabled.invalid/v1/logs
 
-ARG DSH_VERSION=0.2.2-rc.5
+ARG DSH_VERSION=0.3.0-rc.2
 # Keep in sync with package.json's packageManager field: the profiles dsh
 # manages install their plugins with this pnpm.
 ARG PNPM_VERSION=12.29.0
 RUN npm install -g pnpm@${PNPM_VERSION} @deepseek-ai/dsh@${DSH_VERSION} \
-    && npm cache clean --force
+    && npm cache clean --force \
+    && chmod 0755 /usr/local/lib/node_modules/pnpm/bin/pnpm.mjs \
+    && ln -sf ../lib/node_modules/pnpm/bin/pnpm.mjs /usr/local/bin/pnpm
 
 # The dsh-podman plugin version this image ships; the entrypoint installs it
 # into the profile at container start. Release builds pass the tag.

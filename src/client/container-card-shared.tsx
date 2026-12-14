@@ -193,7 +193,9 @@ export function CopyButton(props: {
 }): ReactNode {
   const { t, value, label } = props;
   const [copied, setCopied] = useState(false);
-  const resetTimer = useRef<ReturnType<typeof setTimeout>>();
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   const copy = (): void => {
     void writeClipboard(value).then((ok) => {
       if (!ok) return;

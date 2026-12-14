@@ -5,7 +5,7 @@
 import type { Context as ClientContext } from "@deepseek-ai/cordis";
 import { PLUGIN_PACKAGE } from "./plugin-navigation.js";
 
-// dsh 0.2.2 renders a bundle page's README detail document before the bundle
+// dsh renders a bundle page's README detail document before the bundle
 // configuration section (`[data-plugin-config]` in the harness's PackageDetail).
 // Both are children of a column flex container, so ordering our section first
 // moves the settings above the README without hiding the documentation. The

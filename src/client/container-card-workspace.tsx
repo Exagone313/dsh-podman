@@ -62,7 +62,9 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 function CopyWorkspaceId(props: { t: Translate; id: string }): ReactNode {
   const { t, id } = props;
   const [copied, setCopied] = useState(false);
-  const resetTimer = useRef<ReturnType<typeof setTimeout>>();
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   const copy = (): void => {
     void writeClipboard(id).then((ok) => {
       if (!ok) return;

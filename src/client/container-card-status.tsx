@@ -143,7 +143,9 @@ export function StatusSection(props: {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
     "idle",
   );
-  const copyResetTimer = useRef<ReturnType<typeof setTimeout>>();
+  const copyResetTimer = useRef<
+    ReturnType<typeof setTimeout> | undefined
+  >(undefined);
   // Copies the version lines as displayed, so a user can paste them into a bug
   // report without transcribing anything.
   const copyVersions = async (): Promise<void> => {

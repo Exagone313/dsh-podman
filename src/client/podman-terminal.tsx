@@ -189,9 +189,9 @@ export function PodmanTerminal(props: PodmanTerminalProps): ReactNode {
   const [title, setTitle] = useState("");
   const [attempt, setAttempt] = useState(0);
   const node = useRef<HTMLDivElement>(null);
-  const terminal = useRef<Terminal>();
-  const stream = useRef<AbortController>();
-  const terminalId = useRef<string>();
+  const terminal = useRef<Terminal | undefined>(undefined);
+  const stream = useRef<AbortController | undefined>(undefined);
+  const terminalId = useRef<string | undefined>(undefined);
   // False once the screen is torn down, so a late frame or an unmount cleanup
   // never touches a disposed emulator and an unmount never closes the shell.
   const alive = useRef(true);

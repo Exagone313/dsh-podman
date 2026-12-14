@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MIT
 
-// dsh refuses an unspecified (wildcard) bind since 0.2.1-rc.2; this image needs
+// dsh refuses an unspecified (wildcard) bind; this image needs
 // one. Rewrite that single guard in the installed bundle, and fail when the
 // guard is missing so a harness bump cannot silently ship an unpatched image.
 import { readFileSync, writeFileSync } from "node:fs";

@@ -20,9 +20,8 @@ updates:
       # The harness packages are pinned to the supported dsh release and must
       # move together with it, not on their own.
       - dependency-name: "@deepseek-ai/*"
-      # The client packages install React 18 and our optional React peer is ^18,
-      # so React 19 types or a 19 peer would describe a runtime that is not
-      # there. Revisit once the harness ships React 19.
+      # The harness ships React 19 and our optional React peer is ^19.3.1, so a
+      # React 20 major would describe a runtime the harness does not provide.
       - dependency-name: "react"
         update-types:
           - "version-update:semver-major"

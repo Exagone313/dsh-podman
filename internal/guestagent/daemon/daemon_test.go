@@ -6,6 +6,8 @@ package daemon
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/Exagone313/dsh-podman/internal/guestagent/childenv"
 	"github.com/Exagone313/dsh-podman/internal/guestagent/identity"
+	"github.com/Exagone313/dsh-podman/internal/guestagent/workdir"
 )
 
 func findInfo(m *Manager, name string) *Daemon {
@@ -60,6 +63,44 @@ func TestStartRequiresName(t *testing.T) {
 	m := NewManager(childenv.NewPaths())
 	if _, err := m.Start("", []string{"true"}, "", nil, StartOptions{}); err == nil {
 		t.Fatal("expected an error for an empty daemon name")
+	}
+}
+
+func TestStartRejectsMissingWorkdir(t *testing.T) {
+	m := NewManager(childenv.NewPaths())
+	missing := filepath.Join(t.TempDir(), "missing")
+	_, err := m.Start("web", []string{"true"}, missing, nil, StartOptions{})
+	if err == nil {
+		t.Fatal("missing workdir must be refused")
+	}
+	if !workdir.Is(err) {
+		t.Fatalf("missing workdir must be a workdir error, got %T: %v", err, err)
+	}
+	if got := m.List(); len(got) != 0 {
+		t.Fatalf("missing workdir registered a daemon: %#v", got)
+	}
+}
+
+func TestRestartMissingWorkdirKeepsDaemon(t *testing.T) {
+	m := NewManager(childenv.NewPaths())
+	dir := t.TempDir()
+	name, err := m.Start("web", []string{"sh", "-c", "sleep 30"}, dir, nil, StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupDaemon(t, m, name)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	err = m.Restart(name)
+	if err == nil {
+		t.Fatal("missing workdir must refuse the restart")
+	}
+	if !workdir.Is(err) {
+		t.Fatalf("missing workdir must be a workdir error, got %T: %v", err, err)
+	}
+	if info := findInfo(m, name); info == nil || !info.Running {
+		t.Fatalf("existing daemon was stopped by the failed restart: %#v", info)
 	}
 }
 

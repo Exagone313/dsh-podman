@@ -238,6 +238,25 @@ func TestExecStdinIsNullUnlessRequested(t *testing.T) {
 	}
 }
 
+func TestExecRejectsMissingWorkdir(t *testing.T) {
+	server, root := newTestServer(t)
+	missing := filepath.Join(root, "missing")
+	stream := &execStream{inputs: []*guest.ExecInput{{
+		Payload: &guest.ExecInput_Start{Start: &guest.ExecStart{
+			Argv: []string{"true"},
+			Cwd:  missing,
+		}},
+	}}}
+	err := server.Exec(stream)
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("expected InvalidArgument, got %v", err)
+	}
+	want := `workdir "` + missing + `" does not exist`
+	if status.Convert(err).Message() != want {
+		t.Fatalf("message = %q, want %q", status.Convert(err).Message(), want)
+	}
+}
+
 func TestExecRejectsNegativeUid(t *testing.T) {
 	server, root := newTestServer(t)
 	for _, start := range []*guest.ExecStart{

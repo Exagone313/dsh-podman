@@ -82,6 +82,40 @@ test("daemon_start serializes uid/gid as protobuf wrapper objects", async () => 
   assert.deepEqual(captured!.inheritEnv, { value: false });
 });
 
+test("daemon_start names the container in a workdir error", async () => {
+  const resolver = {
+    containerBinding: async () => ({
+      guest: {
+        startDaemon: (
+          _request: Record<string, unknown>,
+          _metadata: unknown,
+          callback: (error: Error | null, result: unknown) => void,
+        ) =>
+          callback(
+            Object.assign(
+              new Error(
+                '3 INVALID_ARGUMENT: workdir "/missing" does not exist',
+              ),
+              { code: 3 },
+            ),
+            undefined,
+          ),
+      },
+      token: "t",
+      socket: "/run/x.sock",
+    }),
+  };
+  await assert.rejects(
+    () =>
+      toolHandlers.daemon_start(
+        resolver as never,
+        { container: "valkey-ctr", argv: ["valkey-server"] },
+        { agent: { session: { header: { cwd: "/proj" } } } },
+      ),
+    /workdir "\/missing" does not exist in container "valkey-ctr"/,
+  );
+});
+
 test("daemon tools require no approval and are valid object-rooted schemas", () => {
   for (const name of DAEMON_TOOLS) {
     const tool = TOOLS.find((entry) => entry.name === name);

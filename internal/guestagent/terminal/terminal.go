@@ -20,6 +20,7 @@ import (
 	"github.com/Exagone313/dsh-podman/internal/guestagent/identity"
 	"github.com/Exagone313/dsh-podman/internal/guestagent/proc"
 	"github.com/Exagone313/dsh-podman/internal/guestagent/ptc"
+	"github.com/Exagone313/dsh-podman/internal/guestagent/workdir"
 	"github.com/creack/pty"
 )
 
@@ -210,6 +211,9 @@ func (m *Manager) Start(argv []string, cwd string, env map[string]string, rows, 
 	if len(argv) == 0 || argv[0] == "" {
 		return nil, fmt.Errorf("argv must contain a command")
 	}
+	if err := workdir.Validate(cwd); err != nil {
+		return nil, err
+	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = cwd
 	// A PTC child runs as a numeric uid/gid with HOME and the XDG directories
@@ -234,6 +238,9 @@ func (m *Manager) Start(argv []string, cwd string, env map[string]string, rows, 
 	}
 	master, err := pty.StartWithSize(cmd, size)
 	if err != nil {
+		if workdirErr := workdir.Validate(cwd); workdirErr != nil {
+			return nil, workdirErr
+		}
 		return nil, err
 	}
 	session := &Session{

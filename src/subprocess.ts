@@ -9,7 +9,12 @@ import {
   splitEnv,
 } from "./output-reader.js";
 import { openGuestTerminal } from "./guest-terminal.js";
-import { globCwd, remoteArgv, unaryGuest } from "./guest-rpc.js";
+import {
+  globCwd,
+  remoteArgv,
+  unaryGuest,
+  withWorkdirContext,
+} from "./guest-rpc.js";
 import {
   metadata,
   PTC_CONTAINER,
@@ -342,7 +347,12 @@ export function createSubprocessProvider(
               discardUnneededSpill(binding, stdoutReader);
               discardUnneededSpill(binding, stderrReader);
               if (error === undefined) resolveDone(exit);
-              else reject(error);
+              else {
+                reject(withWorkdirContext(
+                  error,
+                  processBinding?.container ?? "default",
+                ));
+              }
             };
             stream.on("data", (output: any) => {
               if (output.stdoutChunk) {
@@ -506,7 +516,13 @@ export function createSubprocessProvider(
       const output = new PassThrough();
       terminal.onOutput((chunk) => output.write(chunk));
       // Startup failure rejects here, before the caller receives a handle.
-      const pid = await terminal.started;
+      let pid: number;
+      try {
+        pid = await terminal.started;
+      } catch (error) {
+        void terminal.terminate();
+        throw withWorkdirContext(error, binding.container ?? "default");
+      }
       const done = terminal.done;
       // The handle's output ends however the stream settles, so a consumer
       // reading it is released on exit exactly as it was on a clean close.

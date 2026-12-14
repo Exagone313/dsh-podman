@@ -402,12 +402,37 @@ const EXEC_SPILL_BYTES = 8 << 20;
 
 // The optional per-call controls runExec accepts. `signal` cancels the turn's
 // command; the byte caps override the retention/spill bounds; `killGraceMs` is
-// the SIGTERM-to-SIGKILL grace period for a cancelled command.
+// the SIGTERM-to-SIGKILL grace period for a cancelled command. `container`
+// names the logical container in workdir failures.
 export interface RunExecOptions {
   signal?: AbortSignal;
   maxBytes?: number;
   spillBytes?: number;
   killGraceMs?: number;
+  container?: string;
+}
+
+// withWorkdirContext names the container in a guest workdir failure. Other
+// errors keep their original shape, and a message that already names a
+// container is left alone.
+export function withWorkdirContext(
+  error: unknown,
+  container: string | undefined,
+): Error {
+  const raw = error instanceof Error ? error.message : String(error);
+  const match =
+    /workdir "[^"]*" (?:does not exist|is not a directory|is not accessible)/
+      .exec(raw);
+  if (container === undefined || container === "" || match === null) {
+    return error instanceof Error ? error : new Error(raw);
+  }
+  const message = raw.slice(match.index);
+  if (message.endsWith(`in container ${JSON.stringify(container)}`)) {
+    return error instanceof Error ? error : new Error(raw);
+  }
+  return new Error(
+    `${message} in container ${JSON.stringify(container)}`,
+  );
 }
 
 // The grace a cancelled command is given between SIGTERM and SIGKILL, matching
@@ -573,7 +598,16 @@ export async function runExec(
             );
           }
         });
-        stream.on("error", (error: unknown) => settle(() => reject(error)));
+        stream.on(
+          "error",
+          (error: unknown) =>
+            settle(() =>
+              reject(withWorkdirContext(
+                error,
+                options.container ?? binding.container,
+              ))
+            ),
+        );
         stream.on("end", () =>
           // A stream that ends without an exit message (guest restart, dropped
           // socket) must not leave the caller pending forever.
@@ -708,10 +742,12 @@ export async function sessionWorkspaceSlug(
 export async function resolveToolBinding(
   resolver: WorkspaceResolver,
   cwd: unknown,
-  container: string,
+  container: string | undefined,
   signal?: AbortSignal,
 ): Promise<WorkspaceBinding> {
-  if (container === "default") return resolver.resolve(cwd, signal);
+  if (container === undefined || container === "" || container === "default") {
+    return resolver.resolve(cwd, signal);
+  }
   return resolver.containerBinding(cwd, container, signal);
 }
 
@@ -724,7 +760,7 @@ export async function resolveSessionToolBinding(
   resolver: WorkspaceResolver,
   headerCwd: unknown,
   workingCwd: unknown,
-  container: string,
+  container: string | undefined,
   signal?: AbortSignal,
 ): Promise<WorkspaceBinding> {
   if (typeof headerCwd !== "string" || headerCwd === "") {
@@ -733,7 +769,7 @@ export async function resolveSessionToolBinding(
   const target = typeof workingCwd === "string" && workingCwd !== ""
     ? workingCwd
     : headerCwd;
-  if (container === "" || container === "default") {
+  if (container === undefined || container === "" || container === "default") {
     if (typeof (resolver as any).resolveSessionDirectory !== "function") {
       return await resolveToolBinding(resolver, target, container, signal);
     }

@@ -12,6 +12,7 @@ import (
 
 	guest "github.com/Exagone313/dsh-podman/internal/genproto/dshguest/v1"
 	"github.com/Exagone313/dsh-podman/internal/guestagent/daemon"
+	"github.com/Exagone313/dsh-podman/internal/guestagent/workdir"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -47,6 +48,9 @@ func (s *Server) StartDaemon(_ context.Context, request *guest.StartDaemonReques
 	if request.GetName() == "" {
 		return nil, status.Error(codes.InvalidArgument, "daemon name is required")
 	}
+	if err := workdir.Validate(request.GetCwd()); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
 	// Replace an existing daemon with the same name: stop it first when it is
 	// still running so the new process can take over. A stopped daemon is
 	// replaced by Start directly.
@@ -73,6 +77,9 @@ func (s *Server) StartDaemon(_ context.Context, request *guest.StartDaemonReques
 		}
 		if errors.Is(err, daemon.ErrTooMany) {
 			return nil, status.Error(codes.ResourceExhausted, err.Error())
+		}
+		if workdir.Is(err) {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
 		return nil, status.Error(codes.Internal, err.Error())
 	}
@@ -120,6 +127,9 @@ func (s *Server) RestartDaemon(_ context.Context, request *guest.RestartDaemonRe
 	if err := s.Daemons.Restart(request.GetName()); err != nil {
 		if errors.Is(err, daemon.ErrUnknown) {
 			return nil, status.Error(codes.NotFound, err.Error())
+		}
+		if workdir.Is(err) {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
 		return nil, status.Error(codes.Internal, err.Error())
 	}

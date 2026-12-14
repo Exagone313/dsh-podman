@@ -7,11 +7,13 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import {
   resolveSessionToolBinding,
+  resolveToolBinding,
   runExec,
   sessionWorkspaceSlug,
   sliceLines,
   streamLines,
   withGuestAuth,
+  withWorkdirContext,
   writeGuestTemplate,
 } from "./guest-rpc.js";
 import { grpc } from "./grpc/runtime-client.js";
@@ -165,6 +167,29 @@ test("runExec rejects when the stream ends without an exit message", async () =>
   const promise = runExec(binding, ["hang"]);
   harness.stream.emit("end");
   await assert.rejects(promise, /ended before the process exited/);
+});
+
+test("runExec names the container in a workdir error", async () => {
+  const harness = execGuest(new FakeExecStream());
+  const binding: any = {
+    guest: harness.guest,
+    token: "t",
+    container: "foo",
+  };
+  const promise = runExec(binding, ["true"], "/missing");
+  harness.stream.emit(
+    "error",
+    Object.assign(
+      new Error(
+        '3 INVALID_ARGUMENT: workdir "/missing" does not exist',
+      ),
+      { code: 3 },
+    ),
+  );
+  await assert.rejects(
+    promise,
+    /workdir "\/missing" does not exist in container "foo"/,
+  );
 });
 
 test("runExec aborts with the turn signal, then escalates to SIGKILL", async () => {
@@ -356,6 +381,83 @@ test("writeGuestTemplate sends the project directory, name and content", async (
   assert.equal(request.projectDir, "/projects/app");
   assert.equal(request.name, "web");
   assert.equal(Buffer.from(request.content).toString("utf8"), "version: 1\n");
+});
+
+test("withWorkdirContext names the container only for workdir errors", () => {
+  const status = Object.assign(
+    new Error('3 INVALID_ARGUMENT: workdir "/missing" does not exist'),
+    { code: 3 },
+  );
+  assert.equal(
+    withWorkdirContext(status, "foo").message,
+    'workdir "/missing" does not exist in container "foo"',
+  );
+  assert.equal(
+    withWorkdirContext(new Error("boom"), "foo").message,
+    "boom",
+  );
+  assert.equal(
+    withWorkdirContext(
+      new Error(
+        'rpc error: code = InvalidArgument desc = workdir "/missing" does not exist',
+      ),
+      "foo",
+    ).message,
+    'workdir "/missing" does not exist in container "foo"',
+  );
+  assert.equal(
+    withWorkdirContext(status, undefined).message,
+    '3 INVALID_ARGUMENT: workdir "/missing" does not exist',
+  );
+  assert.equal(
+    withWorkdirContext(
+      new Error('workdir "/x" is not a directory in container "foo"'),
+      "foo",
+    ).message,
+    'workdir "/x" is not a directory in container "foo"',
+  );
+});
+
+test("resolveSessionToolBinding treats an omitted container as default", async () => {
+  let defaultCalls = 0;
+  let namedCalls = 0;
+  const binding = { container: "default" };
+  const resolver = {
+    resolveSessionDirectory: async () => {
+      defaultCalls++;
+      return binding;
+    },
+    containerBindingForSession: async () => {
+      namedCalls++;
+      return binding;
+    },
+  };
+  const result = await resolveSessionToolBinding(
+    resolver as never,
+    "/projects/team",
+    "/projects/team",
+    undefined,
+  );
+  assert.equal(result, binding);
+  assert.equal(defaultCalls, 1);
+  assert.equal(namedCalls, 0);
+  const toolResult = await resolveToolBinding(
+    {
+      resolve: async () => {
+        defaultCalls++;
+        return binding;
+      },
+      containerBinding: async () => {
+        namedCalls++;
+        return binding;
+      },
+    } as never,
+    "/projects/team",
+    undefined,
+  );
+  assert.equal(toolResult, binding);
+  assert.equal(defaultCalls, 2);
+  assert.equal(namedCalls, 0);
 });
 
 test("resolveSessionToolBinding uses the session directory and records the default", async () => {

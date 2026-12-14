@@ -6,6 +6,8 @@ package grpcserver
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -98,6 +100,93 @@ func TestStartDaemonAndList(t *testing.T) {
 	}
 	if _, err := server.StopDaemon(context.Background(), &guest.StopDaemonRequest{Name: "web", Signal: "SIGKILL"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStartDaemonRejectsMissingWorkdir(t *testing.T) {
+	server := New()
+	missing := filepath.Join(t.TempDir(), "missing")
+	_, err := server.StartDaemon(context.Background(), &guest.StartDaemonRequest{
+		Name: "web",
+		Argv: []string{"true"},
+		Cwd:  missing,
+	})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("expected InvalidArgument, got %v", err)
+	}
+	want := `workdir "` + missing + `" does not exist`
+	if status.Convert(err).Message() != want {
+		t.Fatalf("message = %q, want %q", status.Convert(err).Message(), want)
+	}
+}
+
+func TestStartDaemonBadWorkdirKeepsExisting(t *testing.T) {
+	server := New()
+	if _, err := server.StartDaemon(context.Background(), &guest.StartDaemonRequest{
+		Name: "web",
+		Argv: []string{"sh", "-c", "sleep 30"},
+		Cwd:  t.TempDir(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = server.StopDaemon(context.Background(), &guest.StopDaemonRequest{
+			Name:   "web",
+			Signal: "SIGKILL",
+		})
+	})
+	missing := filepath.Join(t.TempDir(), "missing")
+	if _, err := server.StartDaemon(context.Background(), &guest.StartDaemonRequest{
+		Name: "web",
+		Argv: []string{"true"},
+		Cwd:  missing,
+	}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("expected InvalidArgument, got %v", err)
+	}
+	response, err := server.ListDaemons(context.Background(), &guest.ListDaemonsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, listed := range response.Daemons {
+		if listed.Name == "web" {
+			found = true
+			if !listed.Running {
+				t.Fatal("existing daemon was stopped by the failed start")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("existing daemon disappeared after the failed start")
+	}
+}
+
+func TestRestartDaemonMissingWorkdir(t *testing.T) {
+	server := New()
+	dir := t.TempDir()
+	if _, err := server.StartDaemon(context.Background(), &guest.StartDaemonRequest{
+		Name: "web",
+		Argv: []string{"sh", "-c", "sleep 30"},
+		Cwd:  dir,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = server.StopDaemon(context.Background(), &guest.StopDaemonRequest{
+			Name:   "web",
+			Signal: "SIGKILL",
+		})
+	})
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	_, err := server.RestartDaemon(context.Background(), &guest.RestartDaemonRequest{Name: "web"})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("expected InvalidArgument, got %v", err)
+	}
+	want := `workdir "` + dir + `" does not exist`
+	if status.Convert(err).Message() != want {
+		t.Fatalf("message = %q, want %q", status.Convert(err).Message(), want)
 	}
 }
 

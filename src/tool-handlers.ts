@@ -15,6 +15,7 @@ import {
   sessionWorkspaceSlug,
   streamLines,
   unaryGuest,
+  withWorkdirContext,
   writeGuestTemplate,
 } from "./guest-rpc.js";
 import {
@@ -211,6 +212,19 @@ async function containerTarget(
     signal: exec?.signal,
     binding,
   });
+}
+
+// containerContextName returns the logical container to name in command errors:
+// the requested container, the resolved binding, or the default container.
+function containerContextName(
+  requested: unknown,
+  binding: { container?: string },
+): string {
+  if (typeof requested === "string" && requested !== "") return requested;
+  if (binding.container !== undefined && binding.container !== "") {
+    return binding.container;
+  }
+  return "default";
 }
 
 // identityFromInput validates the optional uid/gid/groups identity a tool
@@ -467,17 +481,22 @@ export const toolHandlers: Record<
       input.container,
       exec?.signal,
     );
-    return withSpillNote(
-      await runExec(
-        binding,
-        ["bash", "-c", input.command],
-        guestCwd(input.workdir, sessionCwd, binding),
-        managedEnv(ctx, exec, input.env),
-        input.timeoutMs,
-        identityFromInput(input),
-        { signal: exec?.signal },
-      ),
-    );
+    const containerName = containerContextName(input.container, binding);
+    try {
+      return withSpillNote(
+        await runExec(
+          binding,
+          ["bash", "-c", input.command],
+          guestCwd(input.workdir, sessionCwd, binding),
+          managedEnv(ctx, exec, input.env),
+          input.timeoutMs,
+          identityFromInput(input),
+          { signal: exec?.signal, container: containerName },
+        ),
+      );
+    } catch (error) {
+      throw withWorkdirContext(error, containerName);
+    }
   },
   container_exec: async (resolver, input, exec, ctx) => {
     const sessionCwd = workingCwd(ctx, exec);
@@ -488,17 +507,22 @@ export const toolHandlers: Record<
       input.container,
       exec?.signal,
     );
-    return withSpillNote(
-      await runExec(
-        binding,
-        input.argv,
-        guestCwd(input.workdir, sessionCwd, binding),
-        managedEnv(ctx, exec, input.env),
-        input.timeoutMs,
-        identityFromInput(input),
-        { signal: exec?.signal },
-      ),
-    );
+    const containerName = containerContextName(input.container, binding);
+    try {
+      return withSpillNote(
+        await runExec(
+          binding,
+          input.argv,
+          guestCwd(input.workdir, sessionCwd, binding),
+          managedEnv(ctx, exec, input.env),
+          input.timeoutMs,
+          identityFromInput(input),
+          { signal: exec?.signal, container: containerName },
+        ),
+      );
+    } catch (error) {
+      throw withWorkdirContext(error, containerName);
+    }
   },
   container_read: async (resolver, input, exec, ctx) => {
     const target = await containerTarget(
@@ -622,15 +646,21 @@ export const toolHandlers: Record<
         `--glob=!**/${name}/**`,
       ]),
     ];
-    const result = await runExec(
-      binding,
-      argv,
-      guestCwd(input.path, sessionCwd, binding),
-      undefined,
-      undefined,
-      undefined,
-      { signal: exec?.signal },
-    );
+    const containerName = containerContextName(input.container, binding);
+    let result;
+    try {
+      result = await runExec(
+        binding,
+        argv,
+        guestCwd(input.path, sessionCwd, binding),
+        undefined,
+        undefined,
+        undefined,
+        { signal: exec?.signal, container: containerName },
+      );
+    } catch (error) {
+      throw withWorkdirContext(error, containerName);
+    }
     failOnSearchError("glob", result);
     const files = outputLines(result.stdout);
     const capped = files.length > GLOB_MAX_RESULTS;
@@ -664,17 +694,24 @@ export const toolHandlers: Record<
     }
     argv.push(input.pattern);
     if (root !== undefined) argv.push(root);
-    const result = await runExec(
-      binding,
-      argv,
-      cwd,
-      undefined,
-      undefined,
-      undefined,
-      {
-        signal: exec?.signal,
-      },
-    );
+    const containerName = containerContextName(input.container, binding);
+    let result;
+    try {
+      result = await runExec(
+        binding,
+        argv,
+        cwd,
+        undefined,
+        undefined,
+        undefined,
+        {
+          signal: exec?.signal,
+          container: containerName,
+        },
+      );
+    } catch (error) {
+      throw withWorkdirContext(error, containerName);
+    }
     failOnSearchError("grep", result);
     return {
       matches: outputLines(result.stdout),
@@ -965,8 +1002,15 @@ export const toolHandlers: Record<
     if (identity?.uid !== undefined) request.uid = { value: identity.uid };
     if (identity?.gid !== undefined) request.gid = { value: identity.gid };
     if (identity?.groups !== undefined) request.groups = identity.groups;
-    const info = await unaryGuest({ binding }, "startDaemon", request);
-    return publicDaemon(info);
+    try {
+      const info = await unaryGuest({ binding }, "startDaemon", request);
+      return publicDaemon(info);
+    } catch (error) {
+      throw withWorkdirContext(
+        error,
+        containerContextName(input.container, binding),
+      );
+    }
   },
   daemon_list: async (resolver, input, exec) => {
     const binding = await resolveToolBinding(
@@ -1005,7 +1049,20 @@ export const toolHandlers: Record<
     );
     const info = await daemonCall(
       input.name,
-      () => unaryGuest({ binding }, "restartDaemon", { name: input.name }),
+      async () => {
+        try {
+          return await unaryGuest(
+            { binding },
+            "restartDaemon",
+            { name: input.name },
+          );
+        } catch (error) {
+          throw withWorkdirContext(
+            error,
+            containerContextName(input.container, binding),
+          );
+        }
+      },
     );
     return publicDaemon(info);
   },

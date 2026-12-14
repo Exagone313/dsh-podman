@@ -17,6 +17,7 @@ import (
 
 	guest "github.com/Exagone313/dsh-podman/internal/genproto/dshguest/v1"
 	"github.com/Exagone313/dsh-podman/internal/guestagent/identity"
+	"github.com/Exagone313/dsh-podman/internal/guestagent/workdir"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -98,6 +99,9 @@ func (s *Server) Exec(stream guest.WorkspaceGuestAgent_ExecServer) error {
 		process.Command.ExtraFiles = control.extraFiles()
 	}
 	if err := process.Command.Start(); err != nil {
+		if workdirErr := workdir.Validate(start.GetCwd()); workdirErr != nil {
+			return status.Error(codes.InvalidArgument, workdirErr.Error())
+		}
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
 	started = true

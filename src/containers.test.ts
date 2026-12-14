@@ -576,6 +576,64 @@ test("container_edit requires a unique match unless replace_all is set", async (
   assert.equal(all.writes[0].content, "b b b");
 });
 
+function workdirErrorBinding(container: string) {
+  const error = Object.assign(
+    new Error('3 INVALID_ARGUMENT: workdir "/missing" does not exist'),
+    { code: 3 },
+  );
+  const guest = {
+    exec: () => {
+      const handlers: Record<string, ((value?: unknown) => void)[]> = {};
+      return {
+        on(event: string, handler: (value?: unknown) => void) {
+          (handlers[event] ??= []).push(handler);
+        },
+        write() {
+          for (const handler of handlers.error ?? []) handler(error);
+        },
+        end() {},
+      };
+    },
+  };
+  return { guest, token: "t", socket: "/run/x.sock", container };
+}
+
+test("container command tools name the container in workdir errors", async () => {
+  const exec = { agent: { session: { header: { cwd: "/projects" } } } };
+  for (
+    const [requested, expected] of [
+      ["foo", "foo"],
+      [undefined, "default"],
+    ] as const
+  ) {
+    const binding = workdirErrorBinding(expected);
+    const resolver = {
+      resolve: async () => binding,
+      resolveSessionDirectory: async () => binding,
+      containerBinding: async () => binding,
+      recordMountedCwd: () => {},
+    };
+    const input: Record<string, unknown> = {
+      command: "true",
+      description: "check",
+      workdir: "/missing",
+    };
+    if (requested !== undefined) input.container = requested;
+    await assert.rejects(
+      () =>
+        toolHandlers.container_bash(
+          resolver as never,
+          input,
+          exec,
+          fakeToolContext(resolver),
+        ),
+      new RegExp(
+        `workdir "/missing" does not exist in container "${expected}"`,
+      ),
+    );
+  }
+});
+
 test("container command and file tools mirror the built-in arguments", () => {
   const parameters = (name: string): any =>
     TOOLS.find((entry) => entry.name === name)!.parameters;

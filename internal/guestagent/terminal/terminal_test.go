@@ -5,12 +5,14 @@
 package terminal
 
 import (
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/Exagone313/dsh-podman/internal/guestagent/childenv"
+	"github.com/Exagone313/dsh-podman/internal/guestagent/workdir"
 )
 
 // collectUntil drains PTY output until marker appears, failing on timeout.
@@ -40,6 +42,21 @@ func TestStartRejectsEmptyArgv(t *testing.T) {
 		if _, err := manager.Start(argv, "", nil, 0, 0); err == nil {
 			t.Fatalf("accepted argv %#v", argv)
 		}
+	}
+}
+
+func TestStartRejectsMissingWorkdir(t *testing.T) {
+	manager := NewManager(childenv.NewPaths())
+	missing := filepath.Join(t.TempDir(), "missing")
+	_, err := manager.Start([]string{"/bin/sh"}, missing, nil, 24, 80)
+	if err == nil {
+		t.Fatal("missing workdir must be refused")
+	}
+	if !workdir.Is(err) {
+		t.Fatalf("missing workdir must be a workdir error, got %T: %v", err, err)
+	}
+	if got := manager.List(); len(got) != 0 {
+		t.Fatalf("missing workdir registered a terminal: %#v", got)
 	}
 }
 

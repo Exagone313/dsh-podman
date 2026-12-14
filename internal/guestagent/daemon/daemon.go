@@ -19,6 +19,7 @@ import (
 	"github.com/Exagone313/dsh-podman/internal/guestagent/childenv"
 	"github.com/Exagone313/dsh-podman/internal/guestagent/identity"
 	"github.com/Exagone313/dsh-podman/internal/guestagent/ptc"
+	"github.com/Exagone313/dsh-podman/internal/guestagent/workdir"
 )
 
 var (
@@ -99,6 +100,9 @@ func (m *Manager) Start(name string, argv []string, cwd string, env map[string]s
 	if len(argv) == 0 || argv[0] == "" {
 		return "", fmt.Errorf("argv must contain a command")
 	}
+	if err := workdir.Validate(cwd); err != nil {
+		return "", err
+	}
 	// A PTC child runs as a numeric uid/gid with HOME and the XDG directories
 	// on a writable, owned home; the inherited /root is read-only there.
 	requested, preparedEnv, err := ptc.Attach(opts.requestedIdentity(), env)
@@ -161,6 +165,9 @@ func (m *Manager) Start(name string, argv []string, cwd string, env map[string]s
 	cmd.Stdout = registered.stdout
 	cmd.Stderr = registered.stderr
 	if err := cmd.Start(); err != nil {
+		if workdirErr := workdir.Validate(cwd); workdirErr != nil {
+			return "", workdirErr
+		}
 		return "", err
 	}
 	m.daemons[name] = registered
@@ -311,6 +318,9 @@ func (m *Manager) Restart(name string) error {
 	groups := append([]uint32(nil), d.groups...)
 	running := d.info.Running
 	m.mu.Unlock()
+	if err := workdir.Validate(cwd); err != nil {
+		return err
+	}
 	if running {
 		if err := m.Stop(name, syscall.SIGTERM); err != nil {
 			return err

@@ -28,6 +28,8 @@ export interface WorkspaceBinding {
   // The workspace slug this binding belongs to, so a mounted cwd can still
   // select a named container of the same workspace.
   workspaceSlug?: string;
+  // The logical container this binding addresses, so process errors can name it.
+  container?: string;
   // refresh re-resolves the binding, dropping any cached credential. A caller
   // that sees the agent reject its token retries once against a refreshed
   // binding instead of failing the turn. Absent on test doubles.
@@ -328,6 +330,7 @@ export class WorkspaceResolver {
     container: string,
     signal?: AbortSignal,
   ): Promise<WorkspaceBinding> {
+    container = container || "default";
     const mounted = this.mountedCwd(cwd);
     let slug: string;
     if (mounted?.workspaceSlug !== undefined && mounted.workspaceSlug !== "") {
@@ -437,7 +440,7 @@ export class WorkspaceResolver {
       return next.then((fresh) => fresh.binding);
     };
     return {
-      binding: this.bindingFor(row, refresh, slug),
+      binding: this.bindingFor(row, refresh, slug, container),
       mounts: row.mounts ?? [],
     };
   }
@@ -476,6 +479,7 @@ export class WorkspaceResolver {
     row: any,
     refresh: () => Promise<WorkspaceBinding>,
     slug: string,
+    container: string,
   ): WorkspaceBinding {
     const socket = row.agentSocketPath as string;
     return {
@@ -485,6 +489,7 @@ export class WorkspaceResolver {
       refresh,
       mounts: row.mounts ?? [],
       workspaceSlug: slug,
+      container: container || "default",
     };
   }
   // ensureAgentReady waits for the agent and verifies the credential with a
@@ -584,10 +589,15 @@ export class WorkspaceResolver {
       );
     }
     const row = await this.ensureContainer(slug, "default", signal);
-    return this.bindingFor(row, () => {
-      this.bindings.delete(slug);
-      return this.resolveBinding(slug, projectName);
-    }, slug);
+    return this.bindingFor(
+      row,
+      () => {
+        this.bindings.delete(slug);
+        return this.resolveBinding(slug, projectName);
+      },
+      slug,
+      "default",
+    );
   }
   // ensureContainer asks the orchestrator for a usable container, recreating it
   // when it is missing, stopped, or runs a guest agent from an outdated image,
@@ -601,7 +611,7 @@ export class WorkspaceResolver {
   ): Promise<any> {
     const request: Record<string, unknown> = {
       workspaceSlug: slug,
-      container,
+      container: container || "default",
     };
     if (container === PTC_CONTAINER) {
       request.dshVersion = pinnedDshVersion();

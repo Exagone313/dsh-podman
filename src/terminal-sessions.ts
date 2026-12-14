@@ -7,6 +7,7 @@
 // on reattach, so reloading the page does not lose the shell or its scrollback.
 
 import { type GuestTerminal, openGuestTerminal } from "./guest-terminal.js";
+import { withWorkdirContext } from "./guest-rpc.js";
 import { requireShell } from "./terminal-shells.js";
 import {
   type TerminalControl,
@@ -211,7 +212,10 @@ export class TerminalSessions {
       await terminal.started;
     } catch (error) {
       void terminal.terminate();
-      throw error;
+      throw withWorkdirContext(
+        error,
+        options.container || binding.container || "default",
+      );
     }
     this.entries.set(key, entry);
     this.byId.set(entry.terminalId, entry);

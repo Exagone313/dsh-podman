@@ -95,10 +95,10 @@ func validateUserContainerName(name string) error {
 		return nil
 	}
 	if name == ptcContainerLogical {
-		return status.Error(codes.InvalidArgument, fmt.Sprintf("container name %q is reserved for the PTC container", name))
+		return status.Error(codes.InvalidArgument, "this container name is reserved for the PTC container")
 	}
 	if !validContainerName(name) {
-		return status.Error(codes.InvalidArgument, fmt.Sprintf("invalid container name %q", name))
+		return status.Error(codes.InvalidArgument, "invalid container name")
 	}
 	return nil
 }

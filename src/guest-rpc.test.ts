@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import {
+  containerContextName,
   resolveSessionToolBinding,
   resolveToolBinding,
   runExec,
@@ -415,6 +416,29 @@ test("withWorkdirContext names the container only for workdir errors", () => {
       "foo",
     ).message,
     'workdir "/x" is not a directory in container "foo"',
+  );
+  assert.equal(
+    withWorkdirContext(
+      new Error('workdir "/x" does not exist'),
+      "../invalid",
+    ).message,
+    'workdir "/x" does not exist',
+  );
+  assert.equal(
+    containerContextName("foo", { container: "bar" }),
+    "foo",
+  );
+  assert.equal(
+    containerContextName("../invalid", { container: "bar" }),
+    "bar",
+  );
+  assert.equal(
+    containerContextName("../invalid", { container: "../invalid" }),
+    "default",
+  );
+  assert.equal(
+    containerContextName("ptc", { container: "bar" }),
+    "bar",
   );
 });
 

@@ -412,9 +412,36 @@ export interface RunExecOptions {
   container?: string;
 }
 
+// Logical container names are the same shape the orchestrator accepts. The
+// reserved PTC name is valid for a resolved binding, but not as a caller's
+// requested container name.
+const CONTAINER_CONTEXT_NAME = /^[a-z0-9][a-z0-9-]{0,30}$/;
+
+function validContainerLabel(value: unknown): value is string {
+  return value === "default" ||
+    (typeof value === "string" && CONTAINER_CONTEXT_NAME.test(value));
+}
+
+function validRequestedContainerName(value: unknown): value is string {
+  return value !== "ptc" && validContainerLabel(value);
+}
+
+// containerContextName picks the logical container to name in a command error.
+// It prefers a valid requested name, then a valid resolved binding, and only
+// falls back to "default"; an invalid requested name is never included.
+export function containerContextName(
+  requested: unknown,
+  binding?: { container?: string },
+): string {
+  if (validRequestedContainerName(requested)) return requested;
+  const resolved = binding?.container;
+  if (validContainerLabel(resolved)) return resolved;
+  return "default";
+}
+
 // withWorkdirContext names the container in a guest workdir failure. Other
-// errors keep their original shape, and a message that already names a
-// container is left alone.
+// errors keep their original shape, a message that already names a container
+// is left alone, and an invalid container name is never appended.
 export function withWorkdirContext(
   error: unknown,
   container: string | undefined,
@@ -423,7 +450,9 @@ export function withWorkdirContext(
   const match =
     /workdir "[^"]*" (?:does not exist|is not a directory|is not accessible)/
       .exec(raw);
-  if (container === undefined || container === "" || match === null) {
+  if (
+    container === undefined || !validContainerLabel(container) || match === null
+  ) {
     return error instanceof Error ? error : new Error(raw);
   }
   const message = raw.slice(match.index);
@@ -604,7 +633,7 @@ export async function runExec(
             settle(() =>
               reject(withWorkdirContext(
                 error,
-                options.container ?? binding.container,
+                containerContextName(options.container, binding),
               ))
             ),
         );

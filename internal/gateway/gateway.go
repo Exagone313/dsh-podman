@@ -231,7 +231,7 @@ func (s *Server) serve(listener net.Listener, target string) {
 func (s *Server) validate(req *gw.BindRequest) (key, string, error) {
 	k := key{req.GetPodmanName(), req.GetSocketName(), req.GetProtocol()}
 	if !podmanNamePattern.MatchString(k.podmanName) {
-		return key{}, "", status.Errorf(codes.InvalidArgument, "invalid container name %q", k.podmanName)
+		return key{}, "", status.Error(codes.InvalidArgument, "invalid container name")
 	}
 	if !socketNamePattern.MatchString(k.socketName) {
 		return key{}, "", status.Errorf(codes.InvalidArgument, "invalid socket name %q", k.socketName)

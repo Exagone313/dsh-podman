@@ -4,6 +4,7 @@
 
 import {
   bytesText,
+  containerContextName,
   currentCwd,
   type ExecIdentity,
   fsError,
@@ -212,19 +213,6 @@ async function containerTarget(
     signal: exec?.signal,
     binding,
   });
-}
-
-// containerContextName returns the logical container to name in command errors:
-// the requested container, the resolved binding, or the default container.
-function containerContextName(
-  requested: unknown,
-  binding: { container?: string },
-): string {
-  if (typeof requested === "string" && requested !== "") return requested;
-  if (binding.container !== undefined && binding.container !== "") {
-    return binding.container;
-  }
-  return "default";
 }
 
 // identityFromInput validates the optional uid/gid/groups identity a tool

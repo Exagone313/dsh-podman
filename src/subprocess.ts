@@ -10,6 +10,7 @@ import {
 } from "./output-reader.js";
 import { openGuestTerminal } from "./guest-terminal.js";
 import {
+  containerContextName,
   globCwd,
   remoteArgv,
   unaryGuest,
@@ -350,7 +351,7 @@ export function createSubprocessProvider(
               else {
                 reject(withWorkdirContext(
                   error,
-                  processBinding?.container ?? "default",
+                  containerContextName(undefined, processBinding),
                 ));
               }
             };
@@ -521,7 +522,10 @@ export function createSubprocessProvider(
         pid = await terminal.started;
       } catch (error) {
         void terminal.terminate();
-        throw withWorkdirContext(error, binding.container ?? "default");
+        throw withWorkdirContext(
+          error,
+          containerContextName(undefined, binding),
+        );
       }
       const done = terminal.done;
       // The handle's output ends however the stream settles, so a consumer

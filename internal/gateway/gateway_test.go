@@ -187,8 +187,12 @@ func TestBindRejectsUnsupportedRequests(t *testing.T) {
 	}
 	for name, request := range cases {
 		t.Run(name, func(t *testing.T) {
-			if _, err := server.Bind(context.Background(), request); status.Code(err) != codes.InvalidArgument {
+			_, err := server.Bind(context.Background(), request)
+			if status.Code(err) != codes.InvalidArgument {
 				t.Fatalf("expected InvalidArgument, got %v", err)
+			}
+			if name == "escaping container" && status.Convert(err).Message() != "invalid container name" {
+				t.Fatalf("unexpected message %q", status.Convert(err).Message())
 			}
 		})
 	}

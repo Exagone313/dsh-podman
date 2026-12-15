@@ -453,10 +453,6 @@ export class ContainerCardController {
     void this.reload();
   }
 
-  private draft(field: DraftableField, current: string): string {
-    return this.drafts.get(field) ?? current;
-  }
-
   private project(): CardState {
     const snapshot = this.scope.getSnapshot();
     const value = snapshot.value;
@@ -707,11 +703,6 @@ export class ContainerCardController {
     const draft = this.drafts.get(field);
     if (draft === undefined) return;
     void this.scope.set(field, draft);
-  }
-
-  private discard(field: DraftableField): void {
-    this.drafts.delete(field);
-    this.publish();
   }
 
   // Apply a container's draft on the host, one group at a time, so the change

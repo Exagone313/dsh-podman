@@ -34,7 +34,7 @@
   ],
   "excludes": ["bin", "dist", "node_modules", "third_party"],
   "plugins": [
-    "npm:@dprint/typescript@0.104.1",
-    "npm:@dprint/markdown@0.30.3"
+    "npm:@dprint/typescript@0.104.2",
+    "npm:@dprint/markdown@0.31.1"
   ]
 }

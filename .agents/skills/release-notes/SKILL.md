@@ -1,7 +1,7 @@
 ---
 name: release-notes
-description: Draft the release notes for an upcoming dsh-podman release — user-facing changes and dependency or version updates included — choose the version from the commits since the previous tag or use the one supplied, write the notes in the maintainer's list style, get explicit approval for the notes and the version, and pass the approved summary and version to the version bump script.
-whenToUse: Use when preparing a release, to summarize the user-facing changes since the previous tag in the maintainer's style (emoji, bold prefix, short lines), choose or accept the release version, get explicit approval for the notes and the version, and create the version bump commit and tag with those notes.
+description: Draft the release notes for an upcoming dsh-podman release — user-facing changes and dependency or version updates included — choose the version from the commits since the previous tag or use the one supplied, write the notes in the maintainer's list style, show the notes as text, get explicit approval for the notes and the version with the `ask_user_question` tool, and pass the approved summary and version to the version bump script.
+whenToUse: Use when preparing a release, to summarize the user-facing changes since the previous tag in the maintainer's style (emoji, bold prefix, short lines), choose or accept the release version, show the notes as text and get explicit approval with the `ask_user_question` tool, and create the version bump commit and tag with those notes.
 ---
 
 # Release notes
@@ -132,23 +132,35 @@ asking for approval, so the notes and the version are approved together.
 
 ## Get the notes and version approved
 
-Show the body and the target version with its one-line reason in one message,
-then ask once for a decision: use as is, edit specific lines, regenerate from
-the range, or override the version.
+Show the complete release notes body and the target version with its one-line
+reason as normal assistant text first. The approval UI hides the question text
+passed to the tool, so the draft must be visible in the assistant's message
+before asking; never put the only copy of the draft in the tool call.
+
+Then call the `ask_user_question` tool once to ask for a decision: use as is,
+edit specific lines, regenerate from the range, or override the version. Keep
+the question short, for example "Approve the release notes and version shown
+above?", because the full draft was already shown as text. Do not ask for
+approval in prose alone, and do not run the bump script until the maintainer
+explicitly approves both the notes and the version through that answer.
 
 - **An edit is not an approval.** Never run the bump from a body the maintainer
-  edited or rewrote. Apply the change, show the full body again and ask for
-  explicit approval of both the notes and the version.
+  edited or rewrote. Apply the change, show the full body and version again as
+  normal assistant text, then call `ask_user_question` again for explicit
+  approval of both the notes and the version.
 - When the maintainer supplies their own list, adopt it verbatim; fix only
-  factual errors and say which ones you fixed.
+  factual errors and say which ones you fixed. Show the resulting full body and
+  version as normal assistant text, then use `ask_user_question` for approval.
 - If a question answer picks "edit" without any text, ask once in plain text
   which part should change. Never invent an edit, and never repeat the same
   menu.
+- After any edit, regeneration, or version override, repeat the visible draft
+  step before asking for approval again.
 - Check that the tree is clean and `master` is checked out before asking; the
   bump script refuses otherwise and the approval would be wasted.
 
-Where the question tool is unavailable, present the draft and version and stop:
-do not bump until both are approved.
+If the `ask_user_question` tool is unavailable, show the draft and version as
+normal assistant text and stop; do not bump until both are approved.
 
 ## Bump the version with the notes
 

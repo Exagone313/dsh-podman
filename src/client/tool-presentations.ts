@@ -202,6 +202,302 @@ export function toolPresentation(name: string): ToolPresentation | undefined {
   return (TOOL_PRESENTATION as Record<string, ToolPresentation>)[name];
 }
 
+/** The structured read result metadata the server persists on tool/result. */
+export interface ReadResultMeta {
+  readonly path: string;
+  readonly offset: number;
+  readonly lines: readonly { readonly number: number; readonly text: string }[];
+  readonly totalLines: number;
+  readonly lang?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Validate the persisted read metadata; null lets the row fall back. */
+export function readResultMeta(meta: unknown): ReadResultMeta | null {
+  if (!isRecord(meta)) return null;
+  if (typeof meta.path !== "string" || meta.path === "") return null;
+  if (
+    typeof meta.offset !== "number" || !Number.isInteger(meta.offset) ||
+    meta.offset < 1
+  ) return null;
+  if (
+    typeof meta.totalLines !== "number" || !Number.isInteger(meta.totalLines) ||
+    meta.totalLines < 0
+  ) return null;
+  if (!Array.isArray(meta.lines)) return null;
+  const lines: { number: number; text: string }[] = [];
+  for (const line of meta.lines) {
+    if (
+      !isRecord(line) || typeof line.number !== "number" ||
+      !Number.isInteger(line.number) || line.number < 1 ||
+      typeof line.text !== "string"
+    ) return null;
+    lines.push({ number: line.number, text: line.text });
+  }
+  if (
+    meta.lang !== undefined &&
+    (typeof meta.lang !== "string" || meta.lang === "")
+  ) return null;
+  return {
+    path: meta.path,
+    offset: meta.offset,
+    lines,
+    totalLines: meta.totalLines,
+    ...(meta.lang === undefined ? {} : { lang: meta.lang }),
+  };
+}
+
+/**
+ * Decode a legacy JSON-scalar result (the old `JSON.stringify` envelope) for
+ * display; plain text, including the new model-facing output, stays unchanged.
+ */
+export function decodeLegacyScalar(text: string): string {
+  try {
+    const value: unknown = JSON.parse(text);
+    if (typeof value === "string") return value;
+  } catch {
+    // Not JSON: already plain text.
+  }
+  return text;
+}
+
+export interface DiffViewMeta {
+  readonly path?: string;
+  readonly operation?: string;
+  readonly diffs: readonly {
+    readonly path: string;
+    readonly oldText: string | null;
+    readonly newText: string;
+  }[];
+}
+
+/** Validate persisted write/edit diff metadata; null falls back to text. */
+export function diffResultMeta(meta: unknown): DiffViewMeta | null {
+  if (!isRecord(meta)) return null;
+  if (
+    meta.path !== undefined &&
+    (typeof meta.path !== "string" || meta.path === "")
+  ) return null;
+  if (
+    meta.operation !== undefined &&
+    meta.operation !== "create" && meta.operation !== "update"
+  ) return null;
+  if (!Array.isArray(meta.diffs)) return null;
+  const diffs: { path: string; oldText: string | null; newText: string }[] = [];
+  for (const diff of meta.diffs) {
+    if (
+      !isRecord(diff) || typeof diff.path !== "string" ||
+      (diff.oldText !== null && typeof diff.oldText !== "string") ||
+      typeof diff.newText !== "string"
+    ) return null;
+    diffs.push({
+      path: diff.path,
+      oldText: diff.oldText,
+      newText: diff.newText,
+    });
+  }
+  return {
+    ...(meta.path === undefined ? {} : { path: meta.path }),
+    ...(meta.operation === undefined ? {} : { operation: meta.operation }),
+    diffs,
+  };
+}
+
+export interface DiffHunkView {
+  readonly path: string;
+  readonly oldText: string | null;
+  readonly newText: string;
+}
+
+/** The whole-file diff a write call shows before its result replaces it. */
+export function intendedWriteDiff(args: unknown): DiffHunkView | null {
+  if (!isRecord(args)) return null;
+  const path = args.file_path;
+  const content = args.content;
+  if (
+    typeof path !== "string" || path.trim() === "" ||
+    typeof content !== "string"
+  ) return null;
+  return { path, oldText: null, newText: content };
+}
+
+/** The intended edit diff a running edit call shows until metadata arrives. */
+export function intendedEditDiff(args: unknown): DiffHunkView | null {
+  if (!isRecord(args)) return null;
+  const path = args.file_path;
+  const oldText = args.old_string;
+  const newText = args.new_string;
+  if (
+    typeof path !== "string" || path.trim() === "" ||
+    typeof oldText !== "string" || typeof newText !== "string"
+  ) return null;
+  return { path, oldText: oldText === "" ? null : oldText, newText };
+}
+
+/**
+ * Derive write/edit diff hunks the way dsh's built-in file mutation rows do:
+ * running calls use the intended arguments; settled calls use applied metadata,
+ * mapping its absolute path back to the authored path. A successful write with
+ * empty or missing metadata falls back to the whole-file argument diff, which
+ * is how creates and identical overwrites show a card.
+ */
+export function diffHunksFor(
+  toolName: string,
+  args: unknown,
+  meta: unknown,
+  settled: boolean,
+  isError: boolean,
+): readonly DiffHunkView[] | null {
+  if (toolName !== "container_write" && toolName !== "container_edit") {
+    return null;
+  }
+  const intended = toolName === "container_write"
+    ? intendedWriteDiff(args)
+    : intendedEditDiff(args);
+  if (!settled) return intended === null ? null : [intended];
+  if (isError) return null;
+  const applied = diffResultMeta(meta);
+  if (applied !== null && applied.diffs.length > 0) {
+    const authoredPath = intended?.path;
+    return applied.diffs.map((diff) => {
+      if (
+        authoredPath === undefined || applied.path === undefined ||
+        diff.path !== applied.path
+      ) {
+        return diff;
+      }
+      return {
+        path: authoredPath,
+        oldText: diff.oldText,
+        newText: diff.newText,
+      };
+    });
+  }
+  return toolName === "container_write" && intended !== null
+    ? [intended]
+    : null;
+}
+
+/** Display a path relative to the session workspace, then shorten the home. */
+export function displayPath(
+  path: string,
+  cwd?: string,
+  home?: string,
+): string {
+  let display = path;
+  if (cwd !== undefined && cwd !== "") {
+    const root = cwd.replace(/[/\\]+$/, "");
+    if (display.startsWith(`${root}/`) || display.startsWith(`${root}\\`)) {
+      display = display.slice(root.length + 1);
+    }
+  }
+  if (
+    home !== undefined && home !== "" && !display.includes("\\")
+  ) {
+    const root = home.replace(/\/+$/, "");
+    if (root !== "" && root !== "/") {
+      if (display.replace(/\/+$/, "") === root) display = "~";
+      else if (display.startsWith(`${root}/`)) {
+        display = `~${display.slice(root.length)}`;
+      }
+    }
+  }
+  return display;
+}
+
+export interface SearchViewMeta {
+  readonly shape: "paths" | "matches";
+  readonly total: number;
+  readonly truncated: boolean;
+  readonly paths?: readonly string[];
+  readonly files?: readonly {
+    readonly path: string;
+    readonly matches: readonly {
+      readonly lineNumber: number;
+      readonly line: string;
+    }[];
+  }[];
+}
+
+export interface CommandResultMeta {
+  readonly cwd?: string;
+  readonly exitCode: number;
+  readonly signal: string | null;
+}
+
+/** Validate persisted command metadata; null means a legacy JSON result. */
+export function commandResultMeta(meta: unknown): CommandResultMeta | null {
+  if (!isRecord(meta)) return null;
+  if (
+    typeof meta.exitCode !== "number" || !Number.isInteger(meta.exitCode) ||
+    (meta.signal !== null && typeof meta.signal !== "string")
+  ) return null;
+  if (
+    meta.cwd !== undefined && (typeof meta.cwd !== "string" || meta.cwd === "")
+  ) {
+    return null;
+  }
+  return {
+    ...(meta.cwd === undefined ? {} : { cwd: meta.cwd }),
+    exitCode: meta.exitCode,
+    signal: meta.signal,
+  };
+}
+
+/** Validate persisted glob/grep metadata; null falls back to text. */
+export function searchResultMeta(meta: unknown): SearchViewMeta | null {
+  if (!isRecord(meta)) return null;
+  if (
+    meta.shape !== "paths" && meta.shape !== "matches"
+  ) return null;
+  if (
+    typeof meta.total !== "number" || !Number.isInteger(meta.total) ||
+    meta.total < 0
+  ) return null;
+  if (typeof meta.truncated !== "boolean") return null;
+  if (meta.shape === "paths") {
+    if (
+      !Array.isArray(meta.paths) ||
+      !meta.paths.every((path): path is string => typeof path === "string")
+    ) return null;
+    return {
+      shape: "paths",
+      paths: [...meta.paths],
+      total: meta.total,
+      truncated: meta.truncated,
+    };
+  }
+  if (!Array.isArray(meta.files)) return null;
+  const files: {
+    path: string;
+    matches: { lineNumber: number; line: string }[];
+  }[] = [];
+  for (const file of meta.files) {
+    if (!isRecord(file) || typeof file.path !== "string") return null;
+    if (!Array.isArray(file.matches)) return null;
+    const matches: { lineNumber: number; line: string }[] = [];
+    for (const match of file.matches) {
+      if (
+        !isRecord(match) ||
+        typeof match.lineNumber !== "number" ||
+        !Number.isInteger(match.lineNumber) || match.lineNumber < 1 ||
+        typeof match.line !== "string"
+      ) return null;
+      matches.push({ lineNumber: match.lineNumber, line: match.line });
+    }
+    files.push({ path: file.path, matches });
+  }
+  return {
+    shape: "matches",
+    files,
+    total: meta.total,
+    truncated: meta.truncated,
+  };
+}
+
 /** The source text a fenced result renders, with its fence language. */
 export interface ToolResultCode {
   readonly lang: string;

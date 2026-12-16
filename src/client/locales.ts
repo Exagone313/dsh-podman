@@ -270,6 +270,22 @@ export type ContainerPluginKey =
   | "containerNameTaken"
   | "invalidName"
   | "invalidImageId"
+  | "copy"
+  | "codeLabel"
+  | "wrapLabel"
+  | "unwrapLabel"
+  | "readWindow"
+  | "readCollapseAria"
+  | "readExpandAria"
+  | "readExpandRest"
+  | "searchPathsSummary"
+  | "searchPathsTruncated"
+  | "searchMatchesSummary"
+  | "searchMatchesTruncated"
+  | "searchNoResults"
+  | "searchCollapseAria"
+  | "searchExpandAria"
+  | "searchExpandRest"
   | "terminalCommandLine"
   | "terminalSignal"
   | "terminalExitCode"
@@ -705,6 +721,23 @@ export const en: Record<ContainerPluginKey, string> = {
     "Start with a letter or digit; only letters, digits, '.', '_', '-' (max 64).",
   invalidImageId:
     "Start with a letter, digit, or '_'; only letters, digits, '.', '_', '-', '/', ':' (max 128).",
+  copy: "Copy",
+  codeLabel: "Code",
+  wrapLabel: "Wrap lines",
+  unwrapLabel: "Preserve source indentation",
+  readWindow: "Showing {shown} of {total} lines",
+  readCollapseAria: "Collapse file content",
+  readExpandAria: "Expand the remaining {n} file lines",
+  readExpandRest: "… {n} more lines",
+  searchPathsSummary: "Showing {shown} of {total} paths",
+  searchPathsTruncated: "Showing {shown} of {total} paths (truncated)",
+  searchMatchesSummary: "Showing {shown} of {total} matches in {files} files",
+  searchMatchesTruncated:
+    "Showing {shown} of {total} matches in {files} files (truncated)",
+  searchNoResults: "No results",
+  searchCollapseAria: "Collapse search results",
+  searchExpandAria: "Expand the remaining {n} search result lines",
+  searchExpandRest: "… {n} more lines",
   terminalCommandLine: "Command line {n}",
   terminalSignal: "signal {signal}",
   terminalExitCode: "exit code {code}",
@@ -1110,6 +1143,23 @@ export const zh: Record<ContainerPluginKey, string> = {
     "以字母或数字开头，仅可使用字母、数字、'.'、'_'、'-'（最长 64 个字符）。",
   invalidImageId:
     "以字母、数字或 '_' 开头，仅可使用字母、数字、'.'、'_'、'-'、'/'、':'（最长 128 个字符）。",
+  copy: "复制",
+  codeLabel: "代码",
+  wrapLabel: "自动换行",
+  unwrapLabel: "保留源缩进",
+  readWindow: "显示 {shown} / {total} 行",
+  readCollapseAria: "收起文件内容",
+  readExpandAria: "展开其余 {n} 行文件内容",
+  readExpandRest: "… 其余 {n} 行",
+  searchPathsSummary: "显示 {shown} / {total} 个路径",
+  searchPathsTruncated: "显示 {shown} / {total} 个路径（已截断）",
+  searchMatchesSummary: "显示 {shown} / {total} 处匹配，共 {files} 个文件",
+  searchMatchesTruncated:
+    "显示 {shown} / {total} 处匹配，共 {files} 个文件（已截断）",
+  searchNoResults: "无结果",
+  searchCollapseAria: "收起搜索结果",
+  searchExpandAria: "展开其余 {n} 行搜索结果",
+  searchExpandRest: "… 其余 {n} 行",
   terminalCommandLine: "命令第 {n} 行",
   terminalSignal: "信号 {signal}",
   terminalExitCode: "退出码 {code}",

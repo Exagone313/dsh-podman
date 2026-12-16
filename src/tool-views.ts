@@ -27,6 +27,19 @@ export function toolCallView(name: string, args: any): unknown {
   return { card: "generic", title: ui.title, kind: ui.kind };
 }
 
+function stripCommandMarkers(text: string): string {
+  const lines = text.split("\n");
+  while (
+    lines.length > 0 &&
+    /^\[(?:exit code: \d+|killed by signal: .*)\]$/.test(
+      lines[lines.length - 1],
+    )
+  ) {
+    lines.pop();
+  }
+  return lines.join("\n");
+}
+
 export function toolResultView(
   name: string,
   _args: any,
@@ -38,6 +51,22 @@ export function toolResultView(
     .filter((block: any) => block?.type === "text")
     .map((block: any) => block.text)
     .join("");
+  const meta = result?.meta;
+  if (
+    typeof meta === "object" && meta !== null &&
+    typeof meta.exitCode === "number" &&
+    (meta.signal === null || typeof meta.signal === "string")
+  ) {
+    const output = stripCommandMarkers(text);
+    return {
+      card: "terminal",
+      output,
+      ...(meta.signal !== null
+        ? { signal: meta.signal }
+        : { exitCode: meta.exitCode }),
+    };
+  }
+  // Legacy sessions stored the result as a JSON object.
   let data: any;
   try {
     data = JSON.parse(text);

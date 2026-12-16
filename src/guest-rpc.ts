@@ -16,6 +16,7 @@ import {
   SPILL_ROOT,
 } from "./output-reader.js";
 import { randomUUID } from "node:crypto";
+import type { ReadLine } from "./tool-outputs.js";
 import { isAbsolute, resolve as resolvePath } from "node:path";
 
 // Resolve a container-side path against the session working directory.
@@ -729,6 +730,52 @@ export async function streamLines(
   // empty) when the stream ended before the window was filled.
   if (!filled && index >= start - 1 && index < end) out.push(carry);
   return out.join("\n");
+}
+
+export interface TextReadWindow {
+  offset: number;
+  lines: ReadLine[];
+  totalLines: number;
+}
+
+// readTextWindow scans the stream once to count every line while retaining
+// only the requested 1-based line window. Like the built-in read tool, a final
+// newline terminates the last line rather than adding an empty one.
+export async function readTextWindow(
+  stream: AsyncIterable<string>,
+  offset: unknown,
+  limit: unknown,
+): Promise<TextReadWindow> {
+  const start =
+    typeof offset === "number" && Number.isInteger(offset) && offset > 0
+      ? offset
+      : 1;
+  const max = typeof limit === "number" && Number.isInteger(limit) && limit > 0
+    ? limit
+    : READ_LIMIT;
+  const end = start - 1 + max;
+  const lines: ReadLine[] = [];
+  let totalLines = 0;
+  let carry = "";
+  const consume = (raw: string): void => {
+    const number = ++totalLines;
+    if (number < start || number > end) return;
+    lines.push({
+      number,
+      text: raw.endsWith("\r") ? raw.slice(0, -1) : raw,
+    });
+  };
+  for await (const chunk of stream) {
+    carry += chunk;
+    let newline = carry.indexOf("\n");
+    while (newline >= 0) {
+      consume(carry.slice(0, newline));
+      carry = carry.slice(newline + 1);
+      newline = carry.indexOf("\n");
+    }
+  }
+  if (carry.length > 0) consume(carry);
+  return { offset: start, lines, totalLines };
 }
 
 export function outputLines(text: string): string[] {

@@ -10,11 +10,11 @@ import {
   fsError,
   guestCwd,
   outputLines,
+  readTextWindow,
   resolveSessionToolBinding,
   resolveToolBinding,
   runExec,
   sessionWorkspaceSlug,
-  streamLines,
   unaryGuest,
   withWorkdirContext,
   writeGuestTemplate,
@@ -52,6 +52,7 @@ import {
 } from "./public.js";
 import { portProtocolToProto } from "./publish-port.js";
 import { grpc } from "./grpc/runtime-client.js";
+import { posix } from "node:path";
 import { ToolArgsError } from "@deepseek-ai/dsh-tools";
 import {
   defaultMountMode,
@@ -108,6 +109,40 @@ function failOnSearchError(
   throw new Error(
     detail === "" ? `${tool} search failed (ripgrep exit code 2)` : detail,
   );
+}
+
+// searchDisplayPath turns one ripgrep path into the workspace-relative form
+// the built-in glob and grep cards show, leaving paths outside the workspace
+// absolute. `base` resolves relative output; `workspace` is the session root.
+function searchDisplayPath(
+  rawPath: string,
+  base: string | undefined,
+  workspace: string | undefined,
+): string {
+  const joined = rawPath.startsWith("/")
+    ? rawPath
+    : `${base ?? "/"}/${rawPath}`;
+  const absolute = posix.normalize(joined);
+  if (workspace === undefined || workspace === "") return absolute;
+  const root = posix.normalize(workspace).replace(/\/+$/, "");
+  if (root !== "" && root !== "/" && absolute.startsWith(`${root}/`)) {
+    return absolute.slice(root.length + 1);
+  }
+  return absolute;
+}
+
+// parseGrepMatch splits `rg -n`'s path:line:text output into the structured
+// match the model renderer and search card consume.
+function parseGrepMatch(line: string):
+  | { path: string; lineNumber: number; line: string }
+  | undefined {
+  const match = /^(.*?):(\d+):(.*)$/.exec(line);
+  if (match === null) return undefined;
+  return {
+    path: match[1],
+    lineNumber: Number(match[2]),
+    line: match[3],
+  };
 }
 
 // withSpillNote points the caller at the guest spill file when a command's
@@ -477,18 +512,21 @@ export const toolHandlers: Record<
       exec?.signal,
     );
     const containerName = containerContextName(input.container, binding);
+    const cwd = guestCwd(input.workdir, sessionCwd, binding);
     try {
-      return withSpillNote(
-        await runExec(
-          binding,
-          ["bash", "-c", input.command],
-          guestCwd(input.workdir, sessionCwd, binding),
-          managedEnv(ctx, exec, input.env),
-          input.timeoutMs,
-          identityFromInput(input),
-          { signal: exec?.signal, container: containerName },
-        ),
+      const result = await runExec(
+        binding,
+        ["bash", "-c", input.command],
+        cwd,
+        managedEnv(ctx, exec, input.env),
+        input.timeoutMs,
+        identityFromInput(input),
+        { signal: exec?.signal, container: containerName },
       );
+      return withSpillNote({
+        ...result,
+        ...(cwd === undefined ? {} : { cwd }),
+      });
     } catch (error) {
       throw withWorkdirContext(error, containerName);
     }
@@ -512,18 +550,21 @@ export const toolHandlers: Record<
       exec?.signal,
     );
     const containerName = containerContextName(input.container, binding);
+    const cwd = guestCwd(input.workdir, sessionCwd, binding);
     try {
-      return withSpillNote(
-        await runExec(
-          binding,
-          input.argv,
-          guestCwd(input.workdir, sessionCwd, binding),
-          managedEnv(ctx, exec, input.env),
-          input.timeoutMs,
-          identityFromInput(input),
-          { signal: exec?.signal, container: containerName },
-        ),
+      const result = await runExec(
+        binding,
+        input.argv,
+        cwd,
+        managedEnv(ctx, exec, input.env),
+        input.timeoutMs,
+        identityFromInput(input),
+        { signal: exec?.signal, container: containerName },
       );
+      return withSpillNote({
+        ...result,
+        ...(cwd === undefined ? {} : { cwd }),
+      });
     } catch (error) {
       throw withWorkdirContext(error, containerName);
     }
@@ -556,18 +597,27 @@ export const toolHandlers: Record<
     }
     // Stream the requested line window instead of buffering the whole file:
     // a read of a few lines from a huge file must not read it all into memory.
-    const lines = await streamLines(
+    const window = await readTextWindow(
       await ctx.fs.streamText(target, exec?.signal),
       input.offset,
       input.limit,
     );
+    if (
+      (window.totalLines === 0 && window.offset > 1) ||
+      (window.totalLines > 0 && window.offset > window.totalLines)
+    ) {
+      throw fsError(
+        "FS_NOT_FOUND",
+        `offset ${window.offset} is out of range for "${target.displayPath}" (${window.totalLines} lines)`,
+      );
+    }
     ctx.emit(
       "fs/observed",
       target,
       { kind: "present", version: info.version },
       exec,
     );
-    return lines;
+    return { path: target.displayPath, ...window };
   },
   container_write: async (resolver, input, exec, ctx) => {
     if (typeof input.content !== "string") {
@@ -600,7 +650,12 @@ export const toolHandlers: Record<
       kind: "present",
       version: outcome.version,
     }, exec);
-    return { bytesWritten: Buffer.byteLength(content, "utf8") };
+    return {
+      path: target.displayPath,
+      operation: outcome.operation === "create" ? "create" : "update",
+      before: typeof outcome.before === "string" ? outcome.before : null,
+      after: typeof outcome.after === "string" ? outcome.after : content,
+    };
   },
   container_edit: async (resolver, input, exec, ctx) => {
     if (typeof input.old_string !== "string" || input.old_string === "") {
@@ -639,7 +694,11 @@ export const toolHandlers: Record<
       kind: "present",
       version: outcome.version,
     }, exec);
-    return { before: outcome.before, after: outcome.after };
+    return {
+      path: target.displayPath,
+      before: outcome.before,
+      after: outcome.after,
+    };
   },
   container_glob: async (resolver, input, exec, ctx) => {
     if (typeof input.pattern !== "string" || input.pattern.trim() === "") {
@@ -672,12 +731,14 @@ export const toolHandlers: Record<
       ]),
     ];
     const containerName = containerContextName(input.container, binding);
+    const searchRoot = guestCwd(input.path, sessionCwd, binding);
+    const workspaceRoot = guestCwd(undefined, sessionCwd, binding);
     let result;
     try {
       result = await runExec(
         binding,
         argv,
-        guestCwd(input.path, sessionCwd, binding),
+        searchRoot,
         undefined,
         undefined,
         undefined,
@@ -687,10 +748,13 @@ export const toolHandlers: Record<
       throw withWorkdirContext(error, containerName);
     }
     failOnSearchError("glob", result);
-    const files = outputLines(result.stdout);
+    const files = outputLines(result.stdout).map((file) =>
+      searchDisplayPath(file, searchRoot, workspaceRoot)
+    );
     const capped = files.length > GLOB_MAX_RESULTS;
     return {
       files: capped ? files.slice(0, GLOB_MAX_RESULTS) : files,
+      total: files.length,
       ...(capped
         ? {
           note:
@@ -754,7 +818,15 @@ export const toolHandlers: Record<
     }
     failOnSearchError("grep", result);
     return {
-      matches: outputLines(result.stdout),
+      matches: outputLines(result.stdout)
+        .map(parseGrepMatch)
+        .filter((match): match is NonNullable<typeof match> =>
+          match !== undefined
+        )
+        .map((match) => ({
+          ...match,
+          path: searchDisplayPath(match.path, cwd, cwd),
+        })),
     };
   },
   container_mount_list: async (resolver, input, exec) => {

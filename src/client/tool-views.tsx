@@ -5,6 +5,8 @@
 import { type CSSProperties, type ReactNode, useState } from "react";
 import {
   CodeBlock,
+  DiffBlock,
+  type DiffBlockLabels,
   DisclosureRow,
   IconApiOutlineRegular,
   IconArchiveOutlineRegular,
@@ -20,6 +22,10 @@ import {
   IconSparkleRegular,
   IconStopFillRegular,
   IconTrashOutlineRegular,
+  ReadBlock,
+  type ReadBlockLabels,
+  SearchBlock,
+  type SearchBlockLabels,
   StateDot,
   TerminalBlock,
   type TerminalBlockLabels,
@@ -31,6 +37,12 @@ import type {
 import type { ToolCallViewProps } from "@deepseek-ai/dsh-client-ui-tool/client";
 import { NS } from "./locales.js";
 import {
+  commandResultMeta,
+  decodeLegacyScalar,
+  diffHunksFor,
+  displayPath,
+  readResultMeta,
+  searchResultMeta,
   TOOL_PRESENTATION,
   toolPresentation,
   toolResultCode,
@@ -229,6 +241,19 @@ interface TerminalCard {
   running: boolean;
 }
 
+function stripCommandMarkers(text: string): string {
+  const lines = text.split("\n");
+  while (
+    lines.length > 0 &&
+    /^\[(?:exit code: \d+|killed by signal: .*)\]$/.test(
+      lines[lines.length - 1],
+    )
+  ) {
+    lines.pop();
+  }
+  return lines.join("\n");
+}
+
 function terminalCard(
   toolName: string,
   args: Record<string, unknown>,
@@ -246,9 +271,10 @@ function terminalCard(
   const workdir = typeof args.workdir === "string" && args.workdir !== ""
     ? args.workdir
     : undefined;
+  const meta = "kind" in block ? commandResultMeta(resultMeta(block)) : null;
   const base: TerminalCard = {
     command,
-    cwd: workdir ?? cwd,
+    cwd: meta?.cwd ?? workdir ?? cwd,
     running: !("kind" in block),
   };
   if (!("kind" in block)) return base;
@@ -256,6 +282,19 @@ function terminalCard(
   if (block.isError) return null;
   const text = resultText(block);
   if (text === null) return null;
+  if (meta !== null) {
+    // New model-facing command text: strip the exit marker and carry status
+    // from persisted metadata.
+    const output = stripCommandMarkers(text);
+    return {
+      ...base,
+      output,
+      ...(meta.signal !== null ? { signal: meta.signal } : {
+        exitCode: meta.exitCode,
+      }),
+    };
+  }
+  // Legacy sessions stored the result as a JSON object; keep decoding it.
   try {
     const data: unknown = JSON.parse(text);
     if (typeof data !== "object" || data === null) return null;
@@ -301,6 +340,66 @@ function terminalLabels(t: TranslateNS<typeof NS>): TerminalBlockLabels {
   };
 }
 
+function readLabels(t: TranslateNS<typeof NS>): ReadBlockLabels {
+  return {
+    codeLabel: t("codeLabel"),
+    wrapLabel: t("wrapLabel"),
+    unwrapLabel: t("unwrapLabel"),
+    window: (shown, total) => t("readWindow", { shown, total }),
+    copy: t("copy"),
+    copied: t("copied"),
+    collapseAria: t("readCollapseAria"),
+    expandAria: (hidden) => t("readExpandAria", { n: hidden }),
+    collapse: t("collapse"),
+    expand: (hidden) => t("readExpandRest", { n: hidden }),
+  };
+}
+
+function diffLabels(t: TranslateNS<typeof NS>): DiffBlockLabels {
+  return {
+    codeLabel: t("codeLabel"),
+    wrapLabel: t("wrapLabel"),
+    unwrapLabel: t("unwrapLabel"),
+    copy: t("copy"),
+    copied: t("copied"),
+    collapseAria: t("readCollapseAria"),
+    expandAria: (hidden) => t("readExpandAria", { n: hidden }),
+    collapse: t("collapse"),
+    expand: (hidden) => t("readExpandRest", { n: hidden }),
+  };
+}
+
+function searchLabels(t: TranslateNS<typeof NS>): SearchBlockLabels {
+  return {
+    pathsSummary: (shown, total, truncated) =>
+      t(truncated ? "searchPathsTruncated" : "searchPathsSummary", {
+        shown,
+        total,
+      }),
+    matchesSummary: (shown, total, files, truncated) =>
+      t(truncated ? "searchMatchesTruncated" : "searchMatchesSummary", {
+        shown,
+        total,
+        files,
+      }),
+    copy: t("copy"),
+    copied: t("copied"),
+    noResults: t("searchNoResults"),
+    collapseAria: t("searchCollapseAria"),
+    expandAria: (hidden) => t("searchExpandAria", { n: hidden }),
+    collapse: t("collapse"),
+    expand: (hidden) => t("searchExpandRest", { n: hidden }),
+  };
+}
+
+function resultMeta(
+  block: ToolCallViewProps["block"],
+): unknown {
+  return "kind" in block && "meta" in block
+    ? (block as { meta?: unknown }).meta
+    : undefined;
+}
+
 /** Render one podman tool call as an icon-titled, expandable row. */
 export function PodmanToolRow({
   toolName,
@@ -325,7 +424,32 @@ export function PodmanToolRow({
     : block.isError
     ? "error"
     : "done";
-  const output = prettyOutput(resultText(block));
+  const rawOutput = resultText(block);
+  const output = prettyOutput(rawOutput);
+  const meta = "kind" in block ? resultMeta(block) : undefined;
+  const read = toolName === "container_read" && state === "done"
+    ? readResultMeta(meta)
+    : null;
+  const diff =
+    (toolName === "container_write" || toolName === "container_edit") &&
+      (state === "running" || state === "done")
+      ? diffHunksFor(
+        toolName,
+        args,
+        state === "done" ? meta : undefined,
+        state === "done",
+        false,
+      )
+      : null;
+  const search =
+    (toolName === "container_glob" || toolName === "container_grep") &&
+      state === "done"
+      ? searchResultMeta(meta)
+      : null;
+  const legacyReadOutput = read === null && toolName === "container_read" &&
+      rawOutput !== null
+    ? decodeLegacyScalar(rawOutput)
+    : output;
   // A declared fenced result is source text, shown as a syntax-highlighted
   // code block rather than the quoted JSON scalar the raw result carries.
   // Failures keep the generic error body.
@@ -340,8 +464,8 @@ export function PodmanToolRow({
       firstLine(argsRaw) || block.callId,
     );
   const [expanded, setExpanded] = useState(false);
-  const expandable = terminal !== null || code !== null ||
-    (output !== null && output !== "");
+  const expandable = terminal !== null || read !== null || diff !== null ||
+    search !== null || code !== null || (output !== null && output !== "");
   const leading = state === "error"
     ? <StateDot state="error" />
     : state === "stopped"
@@ -385,6 +509,52 @@ export function PodmanToolRow({
             labels={terminalLabels(t)}
           />
         )
+        : read !== null
+        ? (
+          <ReadBlock
+            label={displayPath(read.path, cwd, home)}
+            lines={read.lines}
+            totalLines={read.totalLines}
+            lang={read.lang}
+            labels={readLabels(t)}
+            maxLines={MAX_RENDERED_LINES}
+            className={CODE_BLOCK_CLASS}
+          />
+        )
+        : diff !== null
+        ? (
+          <DiffBlock
+            diffs={[...diff]}
+            labels={diffLabels(t)}
+            maxLines={MAX_RENDERED_LINES}
+            className={CODE_BLOCK_CLASS}
+          />
+        )
+        : search !== null
+        ? (
+          <SearchBlock
+            {...(search.shape === "paths"
+              ? {
+                kind: "paths" as const,
+                paths: [...(search.paths ?? [])],
+              }
+              : {
+                kind: "matches" as const,
+                files: (search.files ?? []).map((file) => ({
+                  path: file.path,
+                  matches: file.matches.map((match) => ({
+                    lineNumber: match.lineNumber,
+                    line: match.line,
+                  })),
+                })),
+              })}
+            truncated={search.truncated}
+            total={search.total}
+            labels={searchLabels(t)}
+            maxLines={MAX_RENDERED_LINES}
+            className={CODE_BLOCK_CLASS}
+          />
+        )
         : code !== null
         ? (
           <CodeBlock
@@ -398,7 +568,10 @@ export function PodmanToolRow({
         : expandable
         ? (
           <pre style={state === "error" ? errorBodyStyle : bodyStyle}>
-          {capLines(output ?? "", MAX_RENDERED_LINES)}
+          {capLines(
+            (read === null ? legacyReadOutput : output) ?? "",
+            MAX_RENDERED_LINES,
+          )}
           </pre>
         )
         : null}

@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: MIT
 
+import type { ToolOutputDefinition } from "@deepseek-ai/dsh-tools";
 import {
   containerBashParameters,
   containerEditParameters,
@@ -51,11 +52,6 @@ export function defineTool<T>(definition: T): T {
   return definition;
 }
 
-export const toolOutput = {
-  schema: { type: "string" },
-  render: (_args: unknown, value: string) => [{ type: "text", text: value }],
-};
-
 export interface ToolDefinition {
   name: string;
   parameters: {
@@ -65,6 +61,7 @@ export interface ToolDefinition {
   };
   approval?: boolean;
   approvalWhen?: (args: Record<string, unknown>) => boolean;
+  output?: ToolOutputDefinition;
 }
 
 // hasSecretEnv reports whether a call attaches secrets to a container. Unlike

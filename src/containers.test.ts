@@ -473,24 +473,42 @@ test("resolveGuestCwd resolves working directories but keeps traversal", () => {
 test("container_read applies offset and limit like the built-in read tool", async () => {
   const exec = { agent: { session: { header: { cwd: "/projects/team" } } } };
   const { resolver } = guestFileRecorder("l1\nl2\nl3\nl4\n");
-  assert.equal(
+  assert.deepEqual(
     await toolHandlers.container_read(
       resolver as never,
       { container: "default", file_path: "f" },
       exec,
       fakeToolContext(resolver),
     ),
-    "l1\nl2\nl3\nl4\n",
+    {
+      path: "/projects/team/f",
+      offset: 1,
+      lines: [
+        { number: 1, text: "l1" },
+        { number: 2, text: "l2" },
+        { number: 3, text: "l3" },
+        { number: 4, text: "l4" },
+      ],
+      totalLines: 4,
+    },
     "no offset/limit returns the whole content",
   );
-  assert.equal(
+  assert.deepEqual(
     await toolHandlers.container_read(
       resolver as never,
       { container: "default", file_path: "f", offset: 2, limit: 2 },
       exec,
       fakeToolContext(resolver),
     ),
-    "l2\nl3",
+    {
+      path: "/projects/team/f",
+      offset: 2,
+      lines: [
+        { number: 2, text: "l2" },
+        { number: 3, text: "l3" },
+      ],
+      totalLines: 4,
+    },
   );
 });
 
@@ -498,14 +516,19 @@ test("container_read records the read so a later write needs no re-read", async 
   const exec = { agent: { session: { header: { cwd: "/projects/team" } } } };
   const { resolver } = guestFileRecorder("hello\n");
   const ctx = fakeToolContext(resolver);
-  assert.equal(
+  assert.deepEqual(
     await toolHandlers.container_read(
       resolver as never,
       { container: "default", file_path: "f" },
       exec,
       ctx,
     ),
-    "hello\n",
+    {
+      path: "/projects/team/f",
+      offset: 1,
+      lines: [{ number: 1, text: "hello" }],
+      totalLines: 1,
+    },
   );
   assert.equal(
     ctx.observed.length,
@@ -1024,7 +1047,12 @@ test("container_read resolves a relative path against the working directory", as
     exec,
     ctx,
   );
-  assert.match(String(out), /hello/);
+  assert.deepEqual(out, {
+    path: "/projects/other/README.md",
+    offset: 1,
+    lines: [{ number: 1, text: "hello" }],
+    totalLines: 1,
+  });
   assert.deepEqual(files.reads, ["/projects/other/README.md"]);
 });
 
@@ -1096,4 +1124,35 @@ test("container_remove removes the old template image once unused", async () => 
     calls.find(([method]) => method === "removeImage")?.[1],
     { imageId: template },
   );
+});
+
+test("container search results use workspace-relative paths", async () => {
+  const exec = { agent: { session: { header: { cwd: "/projects/team" } } } };
+  const glob = guestExecRecorder(
+    "/projects/team",
+    "client.ts\nsub/util.ts\n",
+  );
+  const files = await toolHandlers.container_glob(
+    glob.resolver as never,
+    { container: "default", pattern: "*.ts", path: "src/client" },
+    exec,
+  ) as { files: string[] };
+  assert.deepEqual(files.files, [
+    "src/client/client.ts",
+    "src/client/sub/util.ts",
+  ]);
+
+  const grep = guestExecRecorder(
+    "/projects/team",
+    "/projects/team/src/a.ts:3:hello\n/tmp/outside.ts:2:hello\n",
+  );
+  const matches = await toolHandlers.container_grep(
+    grep.resolver as never,
+    { container: "default", pattern: "hello", path: "src" },
+    exec,
+  ) as { matches: { path: string; lineNumber: number; line: string }[] };
+  assert.deepEqual(matches.matches, [
+    { path: "src/a.ts", lineNumber: 3, line: "hello" },
+    { path: "/tmp/outside.ts", lineNumber: 2, line: "hello" },
+  ]);
 });

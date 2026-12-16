@@ -337,3 +337,33 @@ test("withoutHarnessSourceSection leaves an assembly without the section intact"
   const result = withoutHarnessSourceSection(assembly);
   assert.deepEqual(result, assembly);
 });
+
+test("tool presenters render structured command results", () => {
+  assert.deepEqual(
+    toolResultView(
+      "container_bash",
+      {},
+      {
+        content: [{ type: "text", text: "hi\n[exit code: 2]" }],
+        meta: { cwd: "/p", exitCode: 2, signal: null },
+        isError: false,
+      },
+    ),
+    { card: "terminal", output: "hi", exitCode: 2 },
+  );
+  assert.deepEqual(
+    toolResultView(
+      "container_exec",
+      {},
+      {
+        content: [{
+          type: "text",
+          text: "(no output)\n[killed by signal: SIGTERM]",
+        }],
+        meta: { exitCode: 0, signal: "SIGTERM" },
+        isError: false,
+      },
+    ),
+    { card: "terminal", output: "(no output)", signal: "SIGTERM" },
+  );
+});

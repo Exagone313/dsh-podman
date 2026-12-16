@@ -23,17 +23,13 @@ import {
   REMOUNT_TOOL_NAME,
 } from "./read-only-shell.js";
 import { toolHandlers } from "./tool-handlers.js";
-import {
-  defineTool,
-  TOOL_DESCRIPTIONS,
-  toolOutput,
-  TOOLS,
-} from "./tool-schemas.js";
+import { defineTool, TOOL_DESCRIPTIONS, TOOLS } from "./tool-schemas.js";
 import { toolCallView, toolResultView } from "./tool-views.js";
 import {
   normalizeToolExecutionError,
   validateToolArgs,
 } from "./tool-validation.js";
+import { toolOutputFor } from "./tool-outputs.js";
 import { registerCardRoute } from "./card-route.js";
 import { registerTemplateRoute } from "./template-route.js";
 import { dshVersion } from "./dsh-version.js";
@@ -227,11 +223,11 @@ function registerTools(ctx: any, resolver: WorkspaceResolver): void {
         presentCall: (args: any) => toolCallView(tool.name, args),
         presentResult: (args: any, result: any) =>
           toolResultView(tool.name, args, result),
-        output: toolOutput,
+        output: toolOutputFor(tool.name),
         execute: async (input: any, exec: any) => {
           try {
             validateToolArgs(tool, input);
-            return JSON.stringify(await handler(resolver, input, exec, ctx));
+            return await handler(resolver, input, exec, ctx);
           } catch (error) {
             throw normalizeToolExecutionError(error);
           }
@@ -329,7 +325,6 @@ export {
   secretListParameters,
   secretRemoveParameters,
   ToolDefinition,
-  toolOutput,
   TOOLS,
   volumeCreateParameters,
   volumeListParameters,

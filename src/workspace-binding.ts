@@ -330,7 +330,6 @@ export class WorkspaceResolver {
     container: string,
     signal?: AbortSignal,
   ): Promise<WorkspaceBinding> {
-    container = container || "default";
     const mounted = this.mountedCwd(cwd);
     let slug: string;
     if (mounted?.workspaceSlug !== undefined && mounted.workspaceSlug !== "") {
@@ -611,7 +610,7 @@ export class WorkspaceResolver {
   ): Promise<any> {
     const request: Record<string, unknown> = {
       workspaceSlug: slug,
-      container: container || "default",
+      container,
     };
     if (container === PTC_CONTAINER) {
       request.dshVersion = pinnedDshVersion();

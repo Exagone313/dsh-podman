@@ -603,7 +603,7 @@ test("container command tools name the container in workdir errors", async () =>
   for (
     const [requested, expected] of [
       ["foo", "foo"],
-      [undefined, "default"],
+      ["default", "default"],
     ] as const
   ) {
     const binding = workdirErrorBinding(expected);
@@ -614,11 +614,11 @@ test("container command tools name the container in workdir errors", async () =>
       recordMountedCwd: () => {},
     };
     const input: Record<string, unknown> = {
+      container: requested,
       command: "true",
       description: "check",
       workdir: "/missing",
     };
-    if (requested !== undefined) input.container = requested;
     await assert.rejects(
       () =>
         toolHandlers.container_bash(

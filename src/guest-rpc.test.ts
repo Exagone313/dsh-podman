@@ -442,7 +442,7 @@ test("withWorkdirContext names the container only for workdir errors", () => {
   );
 });
 
-test("resolveSessionToolBinding treats an omitted container as default", async () => {
+test("resolveSessionToolBinding does not default an omitted container", async () => {
   let defaultCalls = 0;
   let namedCalls = 0;
   const binding = { container: "default" };
@@ -460,11 +460,11 @@ test("resolveSessionToolBinding treats an omitted container as default", async (
     resolver as never,
     "/projects/team",
     "/projects/team",
-    undefined,
+    undefined as never,
   );
   assert.equal(result, binding);
-  assert.equal(defaultCalls, 1);
-  assert.equal(namedCalls, 0);
+  assert.equal(defaultCalls, 0);
+  assert.equal(namedCalls, 1);
   const toolResult = await resolveToolBinding(
     {
       resolve: async () => {
@@ -477,11 +477,11 @@ test("resolveSessionToolBinding treats an omitted container as default", async (
       },
     } as never,
     "/projects/team",
-    undefined,
+    undefined as never,
   );
   assert.equal(toolResult, binding);
-  assert.equal(defaultCalls, 2);
-  assert.equal(namedCalls, 0);
+  assert.equal(defaultCalls, 0);
+  assert.equal(namedCalls, 2);
 });
 
 test("resolveSessionToolBinding uses the session directory and records the default", async () => {

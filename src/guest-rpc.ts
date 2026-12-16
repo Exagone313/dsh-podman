@@ -771,12 +771,10 @@ export async function sessionWorkspaceSlug(
 export async function resolveToolBinding(
   resolver: WorkspaceResolver,
   cwd: unknown,
-  container: string | undefined,
+  container: string,
   signal?: AbortSignal,
 ): Promise<WorkspaceBinding> {
-  if (container === undefined || container === "" || container === "default") {
-    return resolver.resolve(cwd, signal);
-  }
+  if (container === "default") return resolver.resolve(cwd, signal);
   return resolver.containerBinding(cwd, container, signal);
 }
 
@@ -789,7 +787,7 @@ export async function resolveSessionToolBinding(
   resolver: WorkspaceResolver,
   headerCwd: unknown,
   workingCwd: unknown,
-  container: string | undefined,
+  container: string,
   signal?: AbortSignal,
 ): Promise<WorkspaceBinding> {
   if (typeof headerCwd !== "string" || headerCwd === "") {
@@ -798,7 +796,7 @@ export async function resolveSessionToolBinding(
   const target = typeof workingCwd === "string" && workingCwd !== ""
     ? workingCwd
     : headerCwd;
-  if (container === undefined || container === "" || container === "default") {
+  if (container === "" || container === "default") {
     if (typeof (resolver as any).resolveSessionDirectory !== "function") {
       return await resolveToolBinding(resolver, target, container, signal);
     }

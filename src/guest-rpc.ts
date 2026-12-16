@@ -485,6 +485,12 @@ export async function runExec(
   stderrSpillPath?: string;
 }> {
   const signal = options.signal;
+  if (
+    !Array.isArray(argv) || argv.length === 0 ||
+    argv.some((entry: unknown) => typeof entry !== "string")
+  ) {
+    throw new Error("argv must be a non-empty array of strings");
+  }
   throwIfAborted(signal, "exec");
   const maxBytes = options.maxBytes ?? EXEC_RETAIN_BYTES;
   const spillBytes = options.spillBytes ?? EXEC_SPILL_BYTES;

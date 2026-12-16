@@ -268,6 +268,25 @@ test("runExec cancels an abort that arrives before the process id", async () => 
   assert.deepEqual(harness.signals, []);
 });
 
+test("runExec rejects non-string argv before starting the guest", async () => {
+  let started = false;
+  const binding = {
+    guest: {
+      exec: () => {
+        started = true;
+        throw new Error("unexpected exec");
+      },
+    },
+    token: "t",
+    container: "default",
+  };
+  await assert.rejects(
+    () => runExec(binding as never, ["bash", "-c", undefined as never]),
+    /argv must be a non-empty array of strings/,
+  );
+  assert.equal(started, false);
+});
+
 test("runExec rejects a pre-aborted call without starting it", async () => {
   const harness = execGuest(new FakeExecStream());
   const binding: any = { guest: harness.guest, token: "t" };

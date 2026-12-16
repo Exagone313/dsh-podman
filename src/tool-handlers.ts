@@ -52,6 +52,7 @@ import {
 } from "./public.js";
 import { portProtocolToProto } from "./publish-port.js";
 import { grpc } from "./grpc/runtime-client.js";
+import { ToolArgsError } from "@deepseek-ai/dsh-tools";
 import {
   defaultMountMode,
   mountKindToProto,
@@ -199,6 +200,9 @@ async function containerTarget(
   container: string,
   exec: any,
 ): Promise<any> {
+  if (typeof path !== "string" || path.trim() === "") {
+    throw new ToolArgsError(["file_path must be a non-empty string"]);
+  }
   const cwd = workingCwd(ctx, exec);
   const binding = await resolveSessionToolBinding(
     resolver,
@@ -461,6 +465,9 @@ export const toolHandlers: Record<
     return { removed: input.container };
   },
   container_bash: async (resolver, input, exec, ctx) => {
+    if (typeof input.command !== "string" || input.command.trim() === "") {
+      throw new ToolArgsError(["invalid command: expected a non-empty string"]);
+    }
     const sessionCwd = workingCwd(ctx, exec);
     const binding = await resolveSessionToolBinding(
       resolver,
@@ -487,6 +494,15 @@ export const toolHandlers: Record<
     }
   },
   container_exec: async (resolver, input, exec, ctx) => {
+    if (
+      !Array.isArray(input.argv) || input.argv.length === 0 ||
+      input.argv.some((entry: unknown) => typeof entry !== "string")
+    ) {
+      throw new ToolArgsError(["argv must be a non-empty array of strings"]);
+    }
+    if (input.argv[0] === "") {
+      throw new ToolArgsError(["argv must contain a command"]);
+    }
     const sessionCwd = workingCwd(ctx, exec);
     const binding = await resolveSessionToolBinding(
       resolver,
@@ -554,6 +570,9 @@ export const toolHandlers: Record<
     return lines;
   },
   container_write: async (resolver, input, exec, ctx) => {
+    if (typeof input.content !== "string") {
+      throw new ToolArgsError(["content must be a string"]);
+    }
     const target = await containerTarget(
       ctx,
       resolver,
@@ -570,7 +589,7 @@ export const toolHandlers: Record<
       exec,
       () => undefined,
     );
-    const content = String(input.content ?? "");
+    const content = input.content;
     const outcome = await ctx.fs.writeText(
       target,
       content,
@@ -584,6 +603,15 @@ export const toolHandlers: Record<
     return { bytesWritten: Buffer.byteLength(content, "utf8") };
   },
   container_edit: async (resolver, input, exec, ctx) => {
+    if (typeof input.old_string !== "string" || input.old_string === "") {
+      throw new ToolArgsError(["old_string must be a non-empty string"]);
+    }
+    if (typeof input.new_string !== "string") {
+      throw new ToolArgsError(["new_string must be a string"]);
+    }
+    if (input.old_string === input.new_string) {
+      throw new ToolArgsError(["old_string and new_string must differ"]);
+    }
     const target = await containerTarget(
       ctx,
       resolver,
@@ -614,6 +642,15 @@ export const toolHandlers: Record<
     return { before: outcome.before, after: outcome.after };
   },
   container_glob: async (resolver, input, exec, ctx) => {
+    if (typeof input.pattern !== "string" || input.pattern.trim() === "") {
+      throw new ToolArgsError(["pattern must be a non-empty string"]);
+    }
+    if (
+      input.path !== undefined &&
+      (typeof input.path !== "string" || input.path.trim() === "")
+    ) {
+      throw new ToolArgsError(["path must be a non-empty string when given"]);
+    }
     const sessionCwd = workingCwd(ctx, exec);
     const binding = await resolveSessionToolBinding(
       resolver,
@@ -663,6 +700,21 @@ export const toolHandlers: Record<
     };
   },
   container_grep: async (resolver, input, exec, ctx) => {
+    if (typeof input.pattern !== "string" || input.pattern.length === 0) {
+      throw new ToolArgsError(["pattern must be a non-empty string"]);
+    }
+    if (
+      input.path !== undefined &&
+      (typeof input.path !== "string" || input.path.trim() === "")
+    ) {
+      throw new ToolArgsError(["path must be a non-empty string when given"]);
+    }
+    if (
+      input.include !== undefined &&
+      (typeof input.include !== "string" || input.include.trim() === "")
+    ) {
+      throw new ToolArgsError(["include must be a non-empty glob when given"]);
+    }
     const sessionCwd = workingCwd(ctx, exec);
     const binding = await resolveSessionToolBinding(
       resolver,
@@ -970,6 +1022,15 @@ export const toolHandlers: Record<
     return publicContainerResult(row);
   },
   daemon_start: async (resolver, input, exec, ctx) => {
+    if (
+      !Array.isArray(input.argv) || input.argv.length === 0 ||
+      input.argv.some((entry: unknown) => typeof entry !== "string")
+    ) {
+      throw new ToolArgsError(["argv must be a non-empty array of strings"]);
+    }
+    if (input.argv[0] === "") {
+      throw new ToolArgsError(["argv must contain a command"]);
+    }
     const sessionCwd = workingCwd(ctx, exec);
     const binding = await resolveSessionToolBinding(
       resolver,

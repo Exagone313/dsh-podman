@@ -30,13 +30,17 @@ import {
   TOOLS,
 } from "./tool-schemas.js";
 import { toolCallView, toolResultView } from "./tool-views.js";
+import {
+  normalizeToolExecutionError,
+  validateToolArgs,
+} from "./tool-validation.js";
 import { registerCardRoute } from "./card-route.js";
 import { registerTemplateRoute } from "./template-route.js";
 import { dshVersion } from "./dsh-version.js";
 import { registerTerminalRoutes } from "./terminal-route.js";
 import { TerminalSessions } from "./terminal-sessions.js";
 import { type Config } from "./settings-schema.js";
-import { normalizeToolError, WorkspaceResolver } from "./workspace-binding.js";
+import { WorkspaceResolver } from "./workspace-binding.js";
 import {
   registerWorkingDirectoryAccess,
   workingCwd,
@@ -226,9 +230,10 @@ function registerTools(ctx: any, resolver: WorkspaceResolver): void {
         output: toolOutput,
         execute: async (input: any, exec: any) => {
           try {
+            validateToolArgs(tool, input);
             return JSON.stringify(await handler(resolver, input, exec, ctx));
           } catch (error) {
-            throw normalizeToolError(error);
+            throw normalizeToolExecutionError(error);
           }
         },
       }),

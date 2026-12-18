@@ -278,7 +278,7 @@ importers:
         specifier: ^26.6.12
         version: 26.6.12
       '@types/react':
-        specifier: ^19.3.2
+        specifier: ^19.3.4
         version: 19.3.4
       dprint:
         specifier: 0.67.1

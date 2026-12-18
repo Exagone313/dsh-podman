@@ -86,7 +86,7 @@
     "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
     "@deepseek-ai/schemastery": "3.20.1",
     "@types/node": "^26.6.12",
-    "@types/react": "^19.3.2",
+    "@types/react": "^19.3.4",
     "dprint": "0.67.1",
     "esbuild": "^0.28.2",
     "oxlint": "1.98.0",

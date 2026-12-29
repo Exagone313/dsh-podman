@@ -214,3 +214,38 @@ test("a plugin tool targets its own container", async () => {
   assert.deepEqual(await gate(exec, "en"), { kind: "allow" });
   assert.equal(controlCalls[0][0], "listContainers");
 });
+
+test("the gate resolves its workspace by the session id, not the cwd", async () => {
+  const seen: Array<[unknown, unknown]> = [];
+  const resolver = {
+    async workspaceSlugFor(cwd: unknown, sessionId?: string) {
+      seen.push([cwd, sessionId]);
+      return WORKSPACE_ID;
+    },
+    async control(method: string) {
+      if (method === "listContainers") {
+        return {
+          containers: [{
+            workspaceSlug: WORKSPACE_ID,
+            containerName: "default",
+            mounts: [],
+          }],
+        };
+      }
+      return {};
+    },
+  } as any;
+  const gate = createReadOnlyShellGate({
+    resolver,
+    approve: async () => true,
+  });
+  const decision = await gate({
+    name: "bash",
+    arguments: {},
+    agent: {
+      session: { id: "session-1", header: { cwd: "/projects/team" } },
+    },
+  }, "en");
+  assert.deepEqual(decision, { kind: "allow" });
+  assert.deepEqual(seen, [["/projects/team", "session-1"]]);
+});

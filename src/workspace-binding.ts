@@ -313,10 +313,10 @@ export class WorkspaceResolver {
   // workspaceSlugFor resolves the workspace that owns a cwd, including a
   // mounted directory recorded by the working-directory listener. A tool
   // execution resolves by its session, never by a path or the cache.
-  async workspaceSlugFor(cwd: unknown): Promise<string> {
-    const sessionId = this.activeSessionId();
-    if (sessionId !== undefined) {
-      return (await this.sessionWorkspace(sessionId)).slug;
+  async workspaceSlugFor(cwd: unknown, sessionId?: string): Promise<string> {
+    const session = this.activeSessionId(sessionId);
+    if (session !== undefined) {
+      return (await this.sessionWorkspace(session)).slug;
     }
     const mounted = this.mountedCwd(cwd);
     if (mounted?.workspaceSlug !== undefined && mounted.workspaceSlug !== "") {

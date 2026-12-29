@@ -801,10 +801,11 @@ export function currentCwd(exec: any): unknown {
 export async function sessionWorkspaceSlug(
   resolver: WorkspaceResolver,
   cwd: unknown,
+  sessionId?: string,
 ): Promise<string> {
   try {
     if (typeof (resolver as any).workspaceSlugFor === "function") {
-      return await resolver.workspaceSlugFor(cwd);
+      return await resolver.workspaceSlugFor(cwd, sessionId);
     }
     // Test doubles and older callers may only expose the registry. Keep the
     // exact-root lookup as their fallback.

@@ -118,7 +118,11 @@ async function readContainerMounts(
   container: string,
 ): Promise<{ slug: string; mounts: ContainerMount[] } | undefined> {
   try {
-    const slug = await sessionWorkspaceSlug(resolver, currentCwd(exec));
+    const slug = await sessionWorkspaceSlug(
+      resolver,
+      currentCwd(exec),
+      exec?.agent?.session?.id,
+    );
     const result = await resolver.control<{ containers?: any[] }>(
       "listContainers",
       {},
@@ -146,7 +150,11 @@ async function remountReadOnly(
   mounts: readonly ContainerMount[],
 ): Promise<void> {
   await resolver.control("recreateContainer", {
-    workspaceSlug: await sessionWorkspaceSlug(resolver, currentCwd(exec)),
+    workspaceSlug: await sessionWorkspaceSlug(
+      resolver,
+      currentCwd(exec),
+      exec?.agent?.session?.id,
+    ),
     container,
     mounts: mounts.map(readOnlyMountRequest),
   });

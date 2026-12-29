@@ -7,9 +7,14 @@
 // inferring intent from a path or from whether a workspace happens to exist.
 import { AsyncLocalStorage } from "node:async_hooks";
 
+export type ToolFsRoute = "container" | "host-read-only";
+
 export interface ToolExecutionContext {
   readonly sessionId?: string;
   readonly callId?: string;
+  // Which filesystem world this tool executes against. Omitted on a tool
+  // dispatch means "container"; undefined outside any tool execution.
+  readonly fsRoute?: ToolFsRoute;
 }
 
 const storage = new AsyncLocalStorage<ToolExecutionContext>();
@@ -23,6 +28,12 @@ export function runInToolExecution<T>(
 
 export function activeToolExecution(): ToolExecutionContext | undefined {
   return storage.getStore();
+}
+
+export function activeToolFsRoute(): ToolFsRoute | undefined {
+  const active = storage.getStore();
+  if (active === undefined) return undefined;
+  return active.fsRoute ?? "container";
 }
 
 // activeToolSessionId returns the session of the enclosing tool execution, or

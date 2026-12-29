@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FsError } from "@deepseek-ai/dsh-fs";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import {
@@ -918,4 +918,136 @@ test("guest targets implement the rc.1 patch, delete, move and writeBytes method
   const written = await provider.writeBytes(binaryTarget, binary);
   assert.equal(written.operation, "create");
   assert.deepEqual([...state.files.get("/w/bytes.bin")!], [0, 255, 7]);
+});
+
+test("skill scope reads host skill files without a session or container route", async () => {
+  const root = tempRoot("skill-scope-read");
+  const bundle = resolve(root, "demo");
+  mkdirSync(bundle, { recursive: true });
+  const skillFile = resolve(bundle, "SKILL.md");
+  writeFileSync(skillFile, "---\nname: demo\n---\n");
+  let containerAsked = false;
+  const provider = createFilesystemProvider({
+    resolveForPath: async () => {
+      containerAsked = true;
+      throw new Error(
+        "the container route must not be called for skill loading",
+      );
+    },
+    containerBinding: async () => {
+      containerAsked = true;
+      throw new Error(
+        "the container route must not be called for skill loading",
+      );
+    },
+  } as any, { hostFs: createHostFs(root) });
+  try {
+    await runInToolExecution({ fsRoute: "host-read-only" }, async () => {
+      const target = await provider.resolve(skillFile);
+      assert.equal(target.host, true);
+      assert.match(await provider.readText(target), /name: demo/);
+      const info = await provider.lstat(skillFile);
+      assert.equal(info?.type, "file");
+      assert.equal((await provider.stat(target)).type, "file");
+      const entries = await provider.listDir(await provider.resolve(bundle));
+      assert.deepEqual(entries.map((entry: any) => entry.name), ["SKILL.md"]);
+      assert.match(
+        Buffer.from(
+          await provider.readBytes(target, undefined, 64),
+        ).toString("utf8"),
+        /name: demo/,
+      );
+      assert.match(
+        Buffer.from(
+          await provider.readByteRange(target, { offset: 0, length: 3 }),
+        )
+          .toString("utf8"),
+        /^---/,
+      );
+    });
+    assert.equal(containerAsked, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("skill scope refuses mutations and explicit container requests", async () => {
+  const root = tempRoot("skill-scope-deny");
+  const file = resolve(root, "skill.txt");
+  const other = resolve(root, "other.txt");
+  writeFileSync(file, "original");
+  writeFileSync(other, "other");
+  const provider = createFilesystemProvider({
+    resolveForPath: async () => {
+      throw new Error(
+        "the container route must not be called for skill loading",
+      );
+    },
+  } as any, { hostFs: createHostFs(root) });
+  try {
+    const target = await provider.resolve(file);
+    const otherTarget = await provider.resolve(other);
+    const refused = (error: any) =>
+      error.code === "FS_PERMISSION_DENIED" &&
+      /read-only|read-only host|skill loading/.test(error.message);
+    await runInToolExecution({ fsRoute: "host-read-only" }, async () => {
+      await assert.rejects(
+        () => provider.writeText(target, "changed"),
+        refused,
+      );
+      await assert.rejects(
+        () => provider.writeBytes(target, new Uint8Array([1, 2])),
+        refused,
+      );
+      await assert.rejects(
+        () =>
+          provider.editText(target, { oldString: "original", newString: "x" }),
+        refused,
+      );
+      await assert.rejects(() => provider.patchText(target, []), refused);
+      await assert.rejects(() => provider.deleteFile(target), refused);
+      await assert.rejects(
+        () => provider.moveFile(target, otherTarget, {}),
+        refused,
+      );
+      await assert.rejects(() => provider.mkdir(target), refused);
+      await assert.rejects(() => provider.remove(target), refused);
+      await assert.rejects(
+        () => provider.resolve("/x", { container: "default" }),
+        /explicit container/,
+      );
+      await assert.rejects(
+        () => provider.resolve("/x", { binding: { token: "t" } }),
+        /explicit container/,
+      );
+      await assert.rejects(
+        () => provider.lstat("/x", { container: "default" }),
+        /explicit container/,
+      );
+    });
+    assert.equal(readFileSync(file, "utf8"), "original");
+    assert.equal(readFileSync(other, "utf8"), "other");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("skill scope refuses guest-backed targets", async () => {
+  const state = memoryGuest({ "/w/file.txt": "guest" });
+  const provider = createFilesystemProvider({
+    resolveForPath: async () => ({ guest: state.guest, token: "t" }),
+  } as any, { hostFs: createHostFs() });
+  const guestTarget = await provider.resolve("/w/file.txt", {
+    binding: { guest: state.guest, token: "t" },
+  });
+  await runInToolExecution({ fsRoute: "host-read-only" }, async () => {
+    await assert.rejects(
+      () => provider.readText(guestTarget),
+      /skill loading uses only the host filesystem/,
+    );
+    await assert.rejects(
+      () => provider.writeText(guestTarget, "x"),
+      /skill loading is read-only/,
+    );
+  });
 });

@@ -23,7 +23,7 @@ import {
 import { WorkspaceResolver } from "./workspace-binding.js";
 import { guardDecision } from "./fs-guard.js";
 import { normalizeFsKey } from "./fs-key.js";
-import { activeToolExecution } from "./tool-execution.js";
+import { activeToolExecution, activeToolFsRoute } from "./tool-execution.js";
 import type { FileSystem } from "@deepseek-ai/dsh-fs";
 import { applyHunks, type PatchHunk } from "@deepseek-ai/dsh-fs-patch";
 import { status as grpcStatus } from "@grpc/grpc-js";
@@ -148,11 +148,39 @@ export function createFilesystemProvider(
     return hostFs;
   };
   const isHostTarget = (target: any): boolean => target?.host === true;
+  const skillHostReadOnly = (): boolean =>
+    activeToolFsRoute() === "host-read-only";
   const rejectHostInTool = (target: any, operation: string): void => {
-    if (activeToolExecution() !== undefined) {
+    if (activeToolFsRoute() === "container") {
       throw fsError(
         "FS_PERMISSION_DENIED",
         `cannot ${operation} "${target.displayPath}": tool executions cannot access the host filesystem`,
+      );
+    }
+  };
+  const rejectSkillMutation = (operation: string, target?: any): void => {
+    if (!skillHostReadOnly()) return;
+    const label = typeof target?.displayPath === "string"
+      ? ` "${target.displayPath}"`
+      : "";
+    throw fsError(
+      "FS_PERMISSION_DENIED",
+      `cannot ${operation}${label}: skill loading is read-only`,
+    );
+  };
+  const rejectGuestInSkillScope = (operation: string): void => {
+    if (skillHostReadOnly()) {
+      throw fsError(
+        "FS_PERMISSION_DENIED",
+        `cannot ${operation}: skill loading uses only the host filesystem`,
+      );
+    }
+  };
+  const rejectContainerInSkillScope = (container: string): void => {
+    if (skillHostReadOnly() && container !== "") {
+      throw fsError(
+        "FS_PERMISSION_DENIED",
+        "skill loading cannot use an explicit container or binding",
       );
     }
   };
@@ -242,12 +270,13 @@ export function createFilesystemProvider(
     resolve: async (path: string, opts?: any) => {
       throwIfAborted(opts?.signal, "resolve");
       const container = explicitContainer(opts);
-      // Tools and explicit container/binding requests always target a guest.
-      // Everything outside a tool execution without such a request belongs to
-      // the host filesystem, with no fallback between the two.
-      const useContainer = container !== "" ||
-        activeToolExecution() !== undefined;
-      if (!useContainer) {
+      // The skill loader is a read-only host exception. Normal tools and
+      // explicit container/binding requests target a guest; untooled calls
+      // target the host. There is no fallback between these categories.
+      rejectContainerInSkillScope(container);
+      const useHost = skillHostReadOnly() ||
+        (container === "" && activeToolExecution() === undefined);
+      if (useHost) {
         return delegatedTarget(
           await requireHostFs().resolve(path, opts),
         );
@@ -296,6 +325,7 @@ export function createFilesystemProvider(
         rejectHostInTool(target, "read");
         return await requireHostFs().readText(target, signal);
       }
+      rejectGuestInSkillScope("read");
       return await readGuestText(target, signal);
     },
     streamText: (
@@ -310,6 +340,11 @@ export function createFilesystemProvider(
         }
         return requireHostFs().streamText(target, signal);
       }
+      try {
+        rejectGuestInSkillScope("read");
+      } catch (error) {
+        return Promise.reject(error);
+      }
       return Promise.resolve(guestTextChunks(target, signal));
     },
     readBytes: async (
@@ -321,6 +356,7 @@ export function createFilesystemProvider(
         rejectHostInTool(target, "read");
         return await requireHostFs().readBytes(target, signal, maxBytes);
       }
+      rejectGuestInSkillScope("read");
       const chunks: Buffer[] = [];
       let total = 0;
       for await (
@@ -350,6 +386,7 @@ export function createFilesystemProvider(
         rejectHostInTool(target, "read");
         return await requireHostFs().readByteRange(target, range, signal);
       }
+      rejectGuestInSkillScope("read");
       if (range.length === 0) return new Uint8Array(0);
       const chunks: Buffer[] = [];
       let total = 0;
@@ -362,8 +399,10 @@ export function createFilesystemProvider(
     lstat: async (path: string, opts?: any, signal?: AbortSignal) => {
       throwIfAborted(signal, "lstat");
       const container = explicitContainer(opts);
+      rejectContainerInSkillScope(container);
       if (
-        container === "" && activeToolExecution() === undefined
+        skillHostReadOnly() ||
+        (container === "" && activeToolExecution() === undefined)
       ) {
         return await requireHostFs().lstat(path, opts, signal);
       }
@@ -396,6 +435,7 @@ export function createFilesystemProvider(
       expected?: any,
       signal?: AbortSignal,
     ) => {
+      rejectSkillMutation("write", target);
       if (isHostTarget(target)) {
         rejectHostInTool(target, "write");
         throwIfAborted(signal, "write");
@@ -474,6 +514,7 @@ export function createFilesystemProvider(
       expected?: any,
       signal?: AbortSignal,
     ) => {
+      rejectSkillMutation("write", target);
       if (isHostTarget(target)) {
         rejectHostInTool(target, "write");
         throwIfAborted(signal, "write");
@@ -529,6 +570,7 @@ export function createFilesystemProvider(
       expected?: any,
       signal?: AbortSignal,
     ) => {
+      rejectSkillMutation("patch", target);
       if (isHostTarget(target)) {
         rejectHostInTool(target, "patch");
         throwIfAborted(signal, "patch");
@@ -573,6 +615,7 @@ export function createFilesystemProvider(
       expected?: any,
       signal?: AbortSignal,
     ) => {
+      rejectSkillMutation("delete", target);
       if (isHostTarget(target)) {
         rejectHostInTool(target, "delete");
         throwIfAborted(signal, "delete");
@@ -595,6 +638,7 @@ export function createFilesystemProvider(
       options: any,
       signal?: AbortSignal,
     ) => {
+      rejectSkillMutation("move", source);
       const sourceHost = isHostTarget(source);
       const destinationHost = isHostTarget(destination);
       if (sourceHost || destinationHost) {
@@ -719,6 +763,7 @@ export function createFilesystemProvider(
         rejectHostInTool(target, "stat");
         return await requireHostFs().stat(target, signal);
       }
+      rejectGuestInSkillScope("stat");
       return await guestStat(target, signal);
     },
     listDir: async (target: any, signal?: AbortSignal) => {
@@ -728,6 +773,7 @@ export function createFilesystemProvider(
           await requireHostFs().listDir(target, signal),
         );
       }
+      rejectGuestInSkillScope("list");
       const response: any = await unaryGuest(
         target,
         "readDir",
@@ -765,6 +811,7 @@ export function createFilesystemProvider(
       });
     },
     mkdir: async (target: any, parents = true) => {
+      rejectSkillMutation("create", target);
       if (isHostTarget(target)) {
         rejectHostInTool(target, "create");
         throw fsError(
@@ -778,6 +825,7 @@ export function createFilesystemProvider(
       });
     },
     remove: async (target: any, recursive = false) => {
+      rejectSkillMutation("remove", target);
       if (isHostTarget(target)) {
         rejectHostInTool(target, "remove");
         throw fsError(
@@ -796,6 +844,7 @@ export function createFilesystemProvider(
       expected?: any,
       signal?: AbortSignal,
     ) => {
+      rejectSkillMutation("edit", target);
       if (isHostTarget(target)) {
         rejectHostInTool(target, "edit");
         throwIfAborted(signal, "edit");
@@ -896,6 +945,11 @@ export function createFilesystemProvider(
           changed,
           signal ?? new AbortController().signal,
         );
+      }
+      try {
+        rejectGuestInSkillScope("watch");
+      } catch (error) {
+        return Promise.reject(error);
       }
       // Watching would need a watcher inside each workspace's container (inotify
       // in the guest, or host-side polling of every open tree node), and every

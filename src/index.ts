@@ -222,8 +222,10 @@ export function registerToolExecutionContext(ctx: any): void {
     (exec: any, next: () => Promise<unknown>) => {
       const sessionId = sessionIdOfToolAgent(exec?.agent);
       const callId = typeof exec?.callId === "string" ? exec.callId : undefined;
+      const fsRoute = exec?.name === "skill" ? "host-read-only" : "container";
       return runInToolExecution(
         {
+          fsRoute,
           ...(sessionId !== undefined ? { sessionId } : {}),
           ...(callId !== undefined ? { callId } : {}),
         },

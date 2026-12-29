@@ -117,9 +117,10 @@ export function apply(ctx: any, config: Config): void {
       ),
   );
   // The harness asks the user to widen the sandbox before a confined call (for
-  // example `bash` with `sandbox_permissions`). This deployment bypasses the
-  // sandbox inside the container, so the grant changes nothing: claim the
-  // request so a stray `sandbox_permissions` argument raises no prompt. The
+  // example `bash` with `sandbox_permissions`). Container-backed calls bypass
+  // the sandbox inside the container, so that grant changes nothing: claim
+  // those requests so a stray `sandbox_permissions` argument raises no prompt.
+  // Host operations such as plugin_manager keep their normal approval. The
   // listener is prepended so it runs before the bridge that forwards approvals
   // to the browser, and it delegates everything else.
   ctx.on(

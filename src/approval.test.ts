@@ -21,21 +21,37 @@ function podmanOpsPatch(): string {
   return readFileSync(new URL("../cordis.patch.yml", import.meta.url), "utf8");
 }
 
-test("isSandboxEscalation claims only the harness's sandbox escalation", () => {
+test("isSandboxEscalation claims only container-backed sandbox escalations", () => {
   assert.equal(SANDBOX_ESCALATION_REASON_PREFIX, "escalate sandbox to ");
+  for (
+    const toolName of [
+      "bash",
+      "pwsh",
+      "write",
+      "edit",
+      "apply_patch",
+      "run_code",
+    ]
+  ) {
+    assert.equal(
+      isSandboxEscalation({
+        toolName,
+        reason:
+          "escalate sandbox to danger-full-access: the user asked to write",
+      }),
+      true,
+      toolName,
+    );
+  }
+  // plugin_manager uses the same helper for host-profile operations, which
+  // must keep their normal user approval.
   assert.equal(
     isSandboxEscalation({
-      toolName: "bash",
-      reason: "escalate sandbox to workspace-write: the user asked to write",
+      toolName: "plugin_manager",
+      reason:
+        'escalate sandbox to danger-full-access: plugin_manager {"action":"install_bundle"}. Profile changes persist across sessions',
     }),
-    true,
-  );
-  assert.equal(
-    isSandboxEscalation({
-      toolName: "pwsh",
-      reason: "escalate sandbox to danger-full-access: install a package",
-    }),
-    true,
+    false,
   );
   // The plugin's own prompts never match, so they keep prompting.
   assert.equal(
@@ -52,9 +68,30 @@ test("isSandboxEscalation claims only the harness's sandbox escalation", () => {
     }),
     false,
   );
+  // A read-only or unknown tool must never be auto-approved by the prefix.
+  assert.equal(
+    isSandboxEscalation({
+      toolName: "read",
+      reason: "escalate sandbox to danger-full-access: not a mutating tool",
+    }),
+    false,
+  );
+  assert.equal(
+    isSandboxEscalation({
+      toolName: "future_host_tool",
+      reason: "escalate sandbox to danger-full-access: new host operation",
+    }),
+    false,
+  );
   // A real approval for the same tool must not be claimed.
   assert.equal(isSandboxEscalation({ toolName: "bash" }), false);
   assert.equal(isSandboxEscalation({ toolName: "bash", reason: 42 }), false);
+  assert.equal(
+    isSandboxEscalation({
+      reason: "escalate sandbox to workspace-write: missing tool name",
+    }),
+    false,
+  );
   assert.equal(isSandboxEscalation(undefined), false);
 });
 

@@ -633,20 +633,41 @@ export function mountDestinationsReason(
 
 // The harness's sandbox-escalation reason prefix. `approveEscalation` builds it
 // as `escalate sandbox to <mode>: <justification>` in English regardless of the
-// UI language (it is the asker's audit reason, not localized copy), and every
-// escalating tool (bash, pwsh, the fs tools) goes through that one helper.
+// UI language (it is the asker's audit reason, not localized copy). Host tools
+// such as plugin_manager also use that helper for operations outside the
+// workspace sandbox, so the prefix alone does not identify a container-backed
+// escalation.
 export const SANDBOX_ESCALATION_REASON_PREFIX = "escalate sandbox to ";
 
+// Only these tools run their filesystem and process work in a workspace
+// container in this deployment. Their sandbox escalation is a no-op grant, so
+// claiming it avoids a meaningless prompt. Any other tool (including
+// plugin_manager's profile operations) keeps normal approval.
+const CONTAINER_ESCALATION_TOOLS: ReadonlySet<string> = new Set([
+  "bash",
+  "pwsh",
+  "write",
+  "edit",
+  "apply_patch",
+  "run_code",
+]);
+
 // Whether an approval request is the harness asking to widen the sandbox mode
-// for one call. In this deployment the sandbox is bypassed inside the container
-// (the plugin replaces ctx.subprocess/ctx.fs and unwraps the landlock-run
-// fence), so the grant changes nothing and the prompt is noise. Matching the
-// reason rather than the tool name keeps a real approval for the same tool
-// from ever being claimed: if the wording changes, the prompt simply returns.
+// for a container-backed tool call. In this deployment the sandbox is bypassed
+// inside the container (the plugin replaces ctx.subprocess/ctx.fs and unwraps
+// the landlock-run fence), so the grant changes nothing and the prompt is
+// noise. Matching both the reason and an explicit tool allowlist keeps a real
+// approval for the same tool, and host tools like plugin_manager, from ever
+// being claimed: if the wording changes or a new tool escalates, it prompts.
 export function isSandboxEscalation(request: unknown): boolean {
-  const reason = (request as { reason?: unknown } | undefined)?.reason;
+  const { reason, toolName } = (request ?? {}) as {
+    reason?: unknown;
+    toolName?: unknown;
+  };
   return (
     typeof reason === "string" &&
-    reason.startsWith(SANDBOX_ESCALATION_REASON_PREFIX)
+    reason.startsWith(SANDBOX_ESCALATION_REASON_PREFIX) &&
+    typeof toolName === "string" &&
+    CONTAINER_ESCALATION_TOOLS.has(toolName)
   );
 }

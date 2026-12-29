@@ -12,14 +12,16 @@ dsh-podman has four components:
 
 | Component                 | Runs                                                             | What it does                                                                                           |
 | ------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `@exagone313/dsh-podman`  | Inside dsh itself                                                | Registers `ctx.subprocess` and `ctx.fs` backed by the orchestrator                                     |
+| `@exagone313/dsh-podman`  | Inside dsh itself                                                | Routes tool `ctx.subprocess`/`ctx.fs` calls to workspace containers; host calls to DSH's local fs      |
 | `dsh-podman-guest-agent`  | Inside every guest container                                     | Serves the exec/filesystem gRPC API for one workspace                                                  |
 | `dsh-podman-orchestrator` | A container with access to the Podman API                        | Owns the control socket and persisted state; creates/removes guest containers; builds workspace images |
 | `dsh-podman-gateway`      | A container on the host network, shipped by the standard install | Bridges a published pod port to the host loopback                                                      |
 
 The plugin auto-creates a missing workspace using its configured default image
 and a single read-write project mount; `container_mount_update` can remount that
-mount read-only. It never falls back to host execution.
+mount read-only. Tool executions use the session workspace's default container
+and never fall back to host execution; filesystem calls made outside a tool
+execution use DSH's own local filesystem on the dsh host instead.
 
 ## Control plane
 
@@ -115,18 +117,27 @@ to a symlink before podman resolves it, on a create or on any later restart. A
 container being replaced is stopped before its mounts are resolved again, so its
 own processes cannot race the create either.
 
-Skills are read from the host filesystem rather than through a container: the
-local skill provider probes `<project>/.dsh/skills`, `<project>/.agents/skills`,
-and the user roots `<dshHome>/skills` and `<agentsHome>/skills` with no session
-cwd, which a container-backed filesystem cannot answer. The plugin serves
-exactly those paths read-only and refuses mutations, and every call carrying a
-cwd keeps the container route. The dsh container mounts `~/.agents` read-only,
-and the orchestrator adds the configured host skill directory — one read-only
-bind whose source and destination are the same path, listed in the guest file
-API — to every guest container. A directory under the DSH root is never mounted
-into a container: the dsh container mounts `~/.dsh` read-write itself, so a
-symlink swapped in there would be followed by podman, the hazard the
-project-mount rule above already prevents.
+Filesystem routing follows the execution category, never a path or workspace
+lookup. Every tool dispatch runs inside the `tools/execute` scope and uses the
+session workspace's default container; a tool execution with no owning workspace
+is refused rather than falling back to the host. Filesystem calls made outside a
+tool execution use DSH's own local filesystem backend
+(`@deepseek-ai/dsh-fs-local`) in the dsh container: the local skill provider
+probes `<project>/.dsh/skills`, `<project>/.agents/skills`, and the user roots
+`<dshHome>/skills` and `<agentsHome>/skills` there, as do host-side workspace
+file previews and watchers. The dsh container's mounts (including the read-only
+projects root) still bound what that host backend can read or write. Subprocess
+calls are container-only for tools; a host caller names its session explicitly.
+
+The dsh container mounts `~/.agents` read-only, and the orchestrator adds the
+configured host skill directory — one read-only bind whose source and
+destination are the same path, listed in the guest file API — to every guest
+container. A directory under the DSH root is never mounted into a container: the
+dsh container mounts `~/.dsh` read-write itself, so a symlink swapped in there
+would be followed by podman, the hazard the project-mount rule above already
+prevents. An rc.1 workspace environment may list several directories, but
+dsh-podman maps only the main directory to the workspace project mount;
+operations targeting another directory fail explicitly.
 
 ## Guest agent and daemons
 
@@ -145,12 +156,11 @@ of the project is read-only (the dsh container mounts the projects root that
 way), so listing and inspecting templates happen on the host while saving always
 goes through this RPC.
 
-The guest API exposes no watcher, so the plugin's `ctx.fs` provider reports
+The guest API exposes no watcher, so container-backed filesystem targets report
 `FS_IO_ERROR` (`Filesystem watching is not supported by this provider.`) for
-`watch`. The harness's workspace-file change stream therefore answers
-`workspace-file/watch-unsupported`, and the browser's file tree refreshes on
-demand instead of live — the same stance the harness's SSH filesystem provider
-takes for a remote path.
+`watch`. Host-side workspace file previews and change watches use DSH's local
+filesystem backend and its native watcher; only container-targeted watches stay
+unsupported.
 
 Commands and daemons inherit the guest agent's environment, minus the reserved
 `DSH_PODMAN` namespace: the agent's own token stays with the agent instead of

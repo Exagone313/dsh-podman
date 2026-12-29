@@ -14,7 +14,8 @@ The goal of this guide is to install:
 
 - [DeepSeek Harness](https://deepseek.com/harness), referred to later as _dsh_,
   in its own Podman container
-- the dsh-podman plugin in dsh, which replaces host filesystem and shell access
+- the dsh-podman plugin in dsh, which routes tool filesystem and shell access
+  into workspace containers
 - the dsh-podman orchestrator, a separate Podman container that integrates with
   Podman
 - the dsh-podman gateway, a container used for publishing container ports on

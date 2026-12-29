@@ -14,7 +14,7 @@ SPDX-License-Identifier: MIT
 
 - [DeepSeek Harness](https://deepseek.com/harness)，下文简称 _dsh_，在它自己的
   Podman 容器中运行
-- dsh 中的 dsh-podman 插件，它取代了宿主的文件系统和 shell 访问
+- dsh 中的 dsh-podman 插件，它将工具的文件系统和 shell 访问路由到工作区容器中
 - dsh-podman 编排器，一个与 Podman 集成的独立 Podman 容器
 - dsh-podman gateway，一个用于在 localhost 上发布容器端口的容器
 

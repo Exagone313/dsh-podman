@@ -10,15 +10,16 @@ SPDX-License-Identifier: MIT
 
 dsh-podman 由四个组件组成：
 
-| 组件                      | 运行位置                                   | 功能                                                                   |
-| ------------------------- | ------------------------------------------ | ---------------------------------------------------------------------- |
-| `@exagone313/dsh-podman`  | dsh 内部                                   | 注册由 orchestrator 提供支撑的 `ctx.subprocess` 和 `ctx.fs`            |
-| `dsh-podman-guest-agent`  | 每个 guest 容器内部                        | 为一个工作区提供 exec/filesystem gRPC API                              |
-| `dsh-podman-orchestrator` | 一个可访问 Podman API 的容器               | 持有 control socket 和持久化状态；创建/删除 guest 容器；构建工作区镜像 |
-| `dsh-podman-gateway`      | 由标准安装一并部署、运行在主机网络上的容器 | 将已发布的 pod 端口桥接到主机回环地址                                  |
+| 组件                      | 运行位置                                   | 功能                                                                                   |
+| ------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `@exagone313/dsh-podman`  | dsh 内部                                   | 将工具调用的 `ctx.subprocess`/`ctx.fs` 路由到工作区容器；宿主调用使用 dsh 本地文件系统 |
+| `dsh-podman-guest-agent`  | 每个 guest 容器内部                        | 为一个工作区提供 exec/filesystem gRPC API                                              |
+| `dsh-podman-orchestrator` | 一个可访问 Podman API 的容器               | 持有 control socket 和持久化状态；创建/删除 guest 容器；构建工作区镜像                 |
+| `dsh-podman-gateway`      | 由标准安装一并部署、运行在主机网络上的容器 | 将已发布的 pod 端口桥接到主机回环地址                                                  |
 
 该插件会自动使用其配置的默认镜像和单个读写项目挂载来创建缺失的工作区；`container_mount_update`
-可将该挂载重新挂载为只读。它绝不会回退到主机执行。
+可将该挂载重新挂载为只读。工具执行始终使用会话工作区的默认容器，绝不会回退到主机执行；工具执行之外的文件系统调用则使用
+dsh 宿主机上的 dsh 本地文件系统。
 
 ## 控制平面
 
@@ -94,15 +95,23 @@ orchestrator 校验的路径与 podman
 agent 就能在 podman
 解析之前（创建时或之后任何一次重启时）把内层路径的某个组件改名为符号链接。被替换的容器会先停止，再重新解析其挂载，因此它自己的进程也无法与创建过程竞争。
 
-skill 从宿主机文件系统读取，而不是通过容器：本地 skill provider 会在没有会话 cwd
-的情况下探测 `<project>/.dsh/skills`、`<project>/.agents/skills`，以及用户根目录
+文件系统路由按执行类别决定，而不依赖路径或工作区查询。每次工具分发都运行在
+`tools/execute`
+作用域内，并使用会话工作区的默认容器；没有所属工作区的工具执行会被拒绝，而不会回退到宿主机。工具执行之外的文件系统调用使用
+dsh 容器内 dsh 自带的本地文件系统后端（`@deepseek-ai/dsh-fs-local`）：本地 skill
+provider 会在该文件系统上探测
+`<project>/.dsh/skills`、`<project>/.agents/skills` 以及用户根目录
 `<dshHome>/skills` 与
-`<agentsHome>/skills`，而由容器支撑的文件系统无法回答这类请求。插件只以只读方式提供这些路径并拒绝写入，任何携带
-cwd 的调用仍走容器路径。dsh 容器以只读方式挂载 `~/.agents`，orchestrator
-则把配置的宿主机 skill 目录——一个源路径与目标路径相同的只读绑定挂载，并在 guest
-文件 API 中登记——加到每个 guest 容器中。DSH 根目录下的目录绝不会挂载进容器：dsh
+`<agentsHome>/skills`，宿主侧的工作区文件预览和监视同样如此。dsh
+容器自身的挂载（包括只读的项目根目录）仍限制该宿主后端可读写的范围。工具的
+subprocess 调用只走容器；宿主调用者必须显式提供会话。
+
+dsh 容器以只读方式挂载 `~/.agents`，orchestrator 则把配置的宿主机 skill
+目录——一个源路径与目标路径相同的只读绑定挂载，并在 guest 文件 API
+中登记——加到每个 guest 容器中。DSH 根目录下的目录绝不会挂载进容器：dsh
 容器本身就以读写方式挂载了 `~/.dsh`，因此被替换其中的符号链接会被 podman
-跟随，这正是上面项目挂载规则所防范的风险。
+跟随，这正是上面项目挂载规则所防范的风险。rc.1 的工作区环境可以列出多个目录，但
+dsh-podman 只把主目录映射到工作区项目挂载；针对其他目录的操作会明确失败。
 
 ## Guest agent 与守护进程
 
@@ -112,11 +121,10 @@ API，运行并监督后台**守护进程**，并读取和写入文件。每个 
 容器恰好获得一个绑定挂载到其中的套接字目录，因此 guest 永远不会看到 orchestrator
 的 control socket，也不会看到任何其他工作区的套接字目录。
 
-Guest API 不提供监视器，因此插件的 `ctx.fs` 提供者对 `watch` 返回
+Guest API 不提供监视器，因此以容器为目标的文件系统对 `watch` 返回
 `FS_IO_ERROR`（`Filesystem watching is not supported by this
-provider.`）。harness 的工作区文件变更流因此返回
-`workspace-file/watch-unsupported`，浏览器的文件树改为按需刷新，而非实时刷新——与
-harness 自带的 SSH 文件系统提供者对远程路径采取的做法一致。
+provider.`）。宿主侧的工作区文件预览与变更监视使用 dsh
+的本地文件系统后端及其原生监视器；只有以容器为目标的监视仍不受支持。
 
 命令和守护进程继承 guest agent 的环境，减去保留的 `DSH_PODMAN` 命名空间：agent
 自身的 token 保留在 agent 中，而不会被复制到它所启动的每个东西中。以

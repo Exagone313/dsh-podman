@@ -113,6 +113,11 @@ dsh 容器以只读方式挂载 `~/.agents`，orchestrator 则把配置的宿主
 跟随，这正是上面项目挂载规则所防范的风险。rc.1 的工作区环境可以列出多个目录，但
 dsh-podman 只把主目录映射到工作区项目挂载；针对其他目录的操作会明确失败。
 
+dsh 镜像在构建时还会移除 `@deepseek-ai/dsh-agent-preset` 中所有随附
+skill，同时保留该包的预设代码和空的 `skills` 目录作为预设的自定义 skill
+根目录。这些随附 skill 面向 DSH 安装及其宿主文件系统，而 guest 容器无法看到它；
+项目、用户与其他提供方的 skill 不受影响。
+
 ## Guest agent 与守护进程
 
 orchestrator 通过容器的套接字目录在每个容器内启动 guest agent（来宾代理）。guest

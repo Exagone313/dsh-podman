@@ -139,6 +139,13 @@ prevents. An rc.1 workspace environment may list several directories, but
 dsh-podman maps only the main directory to the workspace project mount;
 operations targeting another directory fail explicitly.
 
+The dsh image build also removes every packaged skill under
+`@deepseek-ai/dsh-agent-preset` while keeping the package's preset code and an
+empty `skills` directory as the presets' custom skill root. Those packaged
+skills document the DSH installation and its host filesystem, which guest
+containers cannot see; project, user, and other providers' skills are
+unaffected.
+
 ## Guest agent and daemons
 
 The orchestrator starts the guest agent inside each container over the

@@ -312,7 +312,7 @@ export function guestVersion(result: any): string {
 export async function writeGuestFile(
   binding: WorkspaceBinding,
   path: string,
-  content: string,
+  content: string | Uint8Array,
   opts: { create: boolean; truncate: boolean },
   signal?: AbortSignal,
 ): Promise<number> {
@@ -340,7 +340,11 @@ export async function writeGuestFile(
         call.write({
           start: { path, create: opts.create, truncate: opts.truncate },
         });
-        call.write({ dataChunk: Buffer.from(content) });
+        call.write({
+          dataChunk: typeof content === "string"
+            ? Buffer.from(content)
+            : Buffer.from(content),
+        });
         call.end();
       }),
   );

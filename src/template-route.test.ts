@@ -123,7 +123,12 @@ async function harness(options: {
     root,
     project,
     registry: {
-      list: () => [{ id: WORKSPACE_ID, path: project }],
+      list: () => [{
+        id: WORKSPACE_ID,
+        defaultEnvironmentId: "env-app",
+        path: project,
+      }],
+      environments: { mainDirectory: () => project },
     },
     resolver,
     calls,

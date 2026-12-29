@@ -78,7 +78,7 @@ export function createSpillStore(
           `cannot spill a result for session "${sessionId}": no session working directory`,
         );
       }
-      const binding = await resolver.resolve(cwd);
+      const binding = await resolver.resolveSession(sessionId, cwd);
       const directory = `${TOOL_SPILL_ROOT}/${sessionSegment(sessionId)}`;
       await unaryGuest(
         { targetKey: directory, displayPath: directory, binding },

@@ -46,6 +46,7 @@ import {
 } from "./mount-input.js";
 import { unaryGuest } from "./guest-rpc.js";
 import { type WorkspaceResolver, workspaceSlug } from "./workspace-binding.js";
+import { workspaceDirectory } from "./workspace-environment.js";
 import { GIT_COMMIT, VERSION } from "./generated/version.js";
 import { versionState as pluginVersionState } from "./version-compat.js";
 import { dshVersion, pinnedDshVersion } from "./dsh-version.js";
@@ -230,7 +231,7 @@ function dshWorkspaceViews(
 ): WorkspaceView[] {
   const list = registry?.list?.() ?? [];
   return list.map((workspace: any) => {
-    const path = String(workspace.path ?? "");
+    const path = workspaceDirectory(registry, workspace);
     const projectName = path.startsWith(`${projectsRoot}/`)
       ? path.slice(projectsRoot.length + 1)
       : path;
@@ -267,17 +268,6 @@ function mergeWorkspaceViews(
     if (!seen.has(workspace.workspaceSlug)) merged.push(workspace);
   }
   return merged;
-}
-
-// dshWorkspaceCwd returns a registered dsh workspace's host path — the cwd the
-// resolver needs to bind a container for a card action.
-function dshWorkspaceCwd(registry: any, slug: string): string {
-  for (const workspace of registry?.list?.() ?? []) {
-    if (workspaceSlug(workspace.id) === slug) {
-      return String(workspace.path ?? "");
-    }
-  }
-  throw new Error(`unknown workspace ${JSON.stringify(slug)}`);
 }
 
 /** Build the live snapshot the card renders. */
@@ -568,12 +558,14 @@ export async function runCommand(
         paths,
       });
       // The container is not recreated, so push the list to the running guest
-      // agent as well; the record above is what a recreate restores.
-      const cwd = dshWorkspaceCwd(workspaceRegistry, command.workspace);
+      // agent as well; the record above is what a recreate restores. Card
+      // actions carry the workspace slug explicitly, so resolve by identity
+      // instead of turning it into a path.
       const container = command.container || "default";
-      const binding = container === "default"
-        ? await resolver.resolve(cwd)
-        : await resolver.containerBinding(cwd, container);
+      const binding = await resolver.resolveWorkspaceBySlug(
+        command.workspace,
+        container,
+      );
       await unaryGuest({ binding }, "setPaths", { paths });
       break;
     }

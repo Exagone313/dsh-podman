@@ -50,7 +50,23 @@ function fakeResolver(binding: any) {
       calls.push("default");
       return binding;
     },
+    resolveSessionDirectory: async () => {
+      calls.push("default");
+      return binding;
+    },
+    resolveWorkspaceBySlug: async (_slug: string, container: string) => {
+      calls.push(container === "default" ? "default" : container);
+      return binding;
+    },
     containerBinding: async (_cwd: unknown, container: string) => {
+      calls.push(container);
+      return binding;
+    },
+    containerBindingForSession: async (
+      _header: unknown,
+      _cwd: unknown,
+      container: string,
+    ) => {
       calls.push(container);
       return binding;
     },
@@ -59,13 +75,23 @@ function fakeResolver(binding: any) {
 }
 
 function fakeRegistry() {
-  return { list: () => [{ id: WORKSPACE_ID, path: ROOT }] };
+  const workspace = {
+    id: WORKSPACE_ID,
+    defaultEnvironmentId: "env-team",
+    path: ROOT,
+  };
+  return {
+    list: () => [workspace],
+    resolveBySession: () => workspace,
+    environments: { mainDirectory: () => ROOT },
+  };
 }
 
 function routeHarness(
   sessions: TerminalSessions,
   resolver: any,
   sessionStore?: { get: (id: string) => unknown },
+  registry: any = fakeRegistry(),
 ) {
   const routes = new Map<string, any>();
   const ctx = {
@@ -83,7 +109,7 @@ function routeHarness(
     },
     get: (name: string) => name === "sessions" ? sessionStore : undefined,
   };
-  registerTerminalRoutes(ctx, resolver, sessions, fakeRegistry());
+  registerTerminalRoutes(ctx, resolver, sessions, registry);
   return routes;
 }
 
@@ -143,13 +169,22 @@ test("the host resolves a session's workspace from its own directory", async () 
       error: "sessionId is required",
     });
     for (
-      const store of [
-        { get: () => undefined },
-        { get: () => ({ header: { cwd: "" } }) },
-        { get: () => ({ header: { cwd: "/elsewhere" } }) },
+      const { store, registry } of [
+        { store: { get: () => undefined }, registry: fakeRegistry() },
+        {
+          store: { get: () => ({ header: { cwd: "" } }) },
+          registry: fakeRegistry(),
+        },
+        {
+          store: { get: () => ({ header: { cwd: "/elsewhere" } }) },
+          registry: {
+            ...fakeRegistry(),
+            resolveBySession: () => undefined,
+          },
+        },
       ]
     ) {
-      const other = routeHarness(sessions, resolver, store).get(
+      const other = routeHarness(sessions, resolver, store, registry).get(
         TERMINAL_TARGET_PATH,
       );
       const refused = await other.fetch(

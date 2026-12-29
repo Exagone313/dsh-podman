@@ -43,6 +43,9 @@ export interface TerminalOpenOptions {
   // The session's original project. It selects the workspace and container;
   // `cwd` is the effective working directory inside that container.
   headerCwd?: string;
+  // Explicit workspace identity when the request targets a workspace other
+  // than the session's own (or the session is not present).
+  workspaceSlug?: string;
   container: string;
   shell: string;
   cols: number;
@@ -126,29 +129,26 @@ export class TerminalSessions {
       ? options.headerCwd
       : options.cwd;
     const resolver = this.options.resolver as any;
-    const binding = options.container === "" || options.container === "default"
-      ? typeof resolver.resolveSessionDirectory === "function"
-        ? await resolver.resolveSessionDirectory(
-          headerCwd,
-          options.cwd,
-          options.signal,
-        )
-        : await resolver.resolveForPath(
-          options.cwd,
-          options.cwd,
-          options.signal,
-        )
-      : typeof resolver.containerBindingForSession === "function"
-      ? await resolver.containerBindingForSession(
+    const container = options.container === "" ? "default" : options.container;
+    const binding = options.workspaceSlug !== undefined
+      ? await resolver.resolveWorkspaceBySlug(
+        options.workspaceSlug,
+        container,
+        options.signal,
+      )
+      : container === "default"
+      ? await resolver.resolveSessionDirectory(
+        headerCwd,
+        options.cwd,
+        options.signal,
+        options.sessionId,
+      )
+      : await resolver.containerBindingForSession(
         headerCwd,
         options.cwd,
         options.container,
         options.signal,
-      )
-      : await resolver.containerBinding(
-        options.cwd,
-        options.container,
-        options.signal,
+        options.sessionId,
       );
     const shell = await requireShell(
       binding,

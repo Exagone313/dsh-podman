@@ -17,6 +17,8 @@ import {
 } from "./container-template.js";
 import { projectNameFromHostPath } from "./project-path.js";
 import { workspaceSlug } from "./workspace-binding.js";
+import { workspaceDirectory } from "./workspace-environment.js";
+import { activeToolSessionId } from "./tool-execution.js";
 
 // A template larger than this is refused rather than read into memory: a
 // template is a small configuration document.
@@ -189,21 +191,43 @@ export async function workspaceForCwd(
   registry: any,
   projectsRoot: string,
   cwd: unknown,
+  sessionId?: string,
 ): Promise<RegisteredWorkspace> {
-  if (typeof cwd !== "string" || cwd === "") {
-    throw new TemplateFileError(
-      `cannot resolve a workspace without a session working directory (got ${
-        JSON.stringify(cwd)
-      })`,
-    );
+  const session = sessionId ?? activeToolSessionId();
+  let workspace: any;
+  if (session !== undefined) {
+    if (typeof registry?.resolveBySession !== "function") {
+      throw new TemplateFileError(
+        "the workspace registry cannot resolve sessions to workspaces",
+      );
+    }
+    workspace = await registry.resolveBySession(session);
+    if (workspace === undefined) {
+      throw new TemplateFileError(
+        `session ${JSON.stringify(session)} does not belong to a workspace`,
+      );
+    }
+  } else {
+    if (typeof cwd !== "string" || cwd === "") {
+      throw new TemplateFileError(
+        `cannot resolve a workspace without a session working directory (got ${
+          JSON.stringify(cwd)
+        })`,
+      );
+    }
+    workspace = await registry?.resolveByPath?.(cwd);
+    if (workspace === undefined) {
+      throw new TemplateFileError(
+        `no workspace owns session directory ${JSON.stringify(cwd)}`,
+      );
+    }
   }
-  const workspace = await registry?.resolveByPath?.(cwd);
-  if (workspace === undefined) {
-    throw new TemplateFileError(
-      `no workspace owns session directory ${JSON.stringify(cwd)}`,
-    );
+  let projectPath: string;
+  try {
+    projectPath = workspaceDirectory(registry, workspace);
+  } catch (error) {
+    throw new TemplateFileError(errorMessage(error));
   }
-  const projectPath = String(workspace.path ?? "");
   const projectName = projectNameFromHostPath(projectsRoot, projectPath);
   if (projectName === undefined) {
     throw new TemplateFileError(
@@ -238,7 +262,12 @@ export function workspaceForSlug(
   if (slug === "") throw new TemplateFileError("a workspace is required");
   for (const workspace of registry?.list?.() ?? []) {
     if (workspaceSlug(workspace.id) !== slug) continue;
-    const projectPath = String(workspace.path ?? "");
+    let projectPath: string;
+    try {
+      projectPath = workspaceDirectory(registry, workspace);
+    } catch (error) {
+      throw new TemplateFileError(errorMessage(error));
+    }
     const projectName = projectNameFromHostPath(projectsRoot, projectPath);
     if (projectName === undefined) {
       throw new TemplateFileError(

@@ -169,7 +169,7 @@ export function apply(ctx: ClientContext): void {
   // through the parent requires injecting the parent too. The face goes to the
   // controller so the card republishes when the service mounts or unmounts; the
   // service is optional, and without it the card hides the browse affordance.
-  ctx.inject(["remote", "remote.directoryPicker"], (pickerCtx: any) => {
+  ctx.inject(["remote", "remote:directoryPicker"], (pickerCtx: any) => {
     controller.setDirectoryPicker(buildDirectoryPicker(pickerCtx.remote));
     pickerCtx.effect(() => () => {
       controller.setDirectoryPicker(undefined);

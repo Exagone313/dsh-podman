@@ -21,21 +21,12 @@ import {
   writeGuestFile,
 } from "./guest-rpc.js";
 import { WorkspaceResolver } from "./workspace-binding.js";
-import {
-  hostListDir,
-  hostLstat,
-  hostReadByteRange,
-  hostReadBytes,
-  hostReadText,
-  hostRefuse,
-  hostStat,
-  hostTarget,
-  hostTextChunks,
-  isHostTarget,
-} from "./host-fs.js";
-import { isProjectSkillPath, isUserSkillPath } from "./skill-roots.js";
 import { guardDecision } from "./fs-guard.js";
 import { normalizeFsKey } from "./fs-key.js";
+import { activeToolExecution } from "./tool-execution.js";
+import type { FileSystem } from "@deepseek-ai/dsh-fs";
+import { applyHunks, type PatchHunk } from "@deepseek-ai/dsh-fs-patch";
+import { status as grpcStatus } from "@grpc/grpc-js";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
 
 export interface FilesystemProvider {
@@ -67,6 +58,29 @@ export interface FilesystemProvider {
     expected?: any,
     signal?: AbortSignal,
   ): Promise<any>;
+  writeBytes(
+    target: any,
+    data: Uint8Array,
+    expected?: any,
+    signal?: AbortSignal,
+  ): Promise<any>;
+  patchText(
+    target: any,
+    hunks: readonly PatchHunk[],
+    expected?: any,
+    signal?: AbortSignal,
+  ): Promise<any>;
+  deleteFile(
+    target: any,
+    expected?: any,
+    signal?: AbortSignal,
+  ): Promise<any>;
+  moveFile(
+    source: any,
+    destination: any,
+    options: any,
+    signal?: AbortSignal,
+  ): Promise<any>;
   stat(target: any): Promise<any>;
   listDir(target: any): Promise<any>;
   mkdir(target: any, parents?: boolean): Promise<any>;
@@ -84,13 +98,10 @@ export interface FilesystemProvider {
   ): Promise<() => Promise<void>>;
 }
 
-// The deployment values this provider needs beyond the resolver. Without a
-// projects root or usable user homes it never takes the host route below, so a
-// provider built without options behaves exactly as before.
+// The host filesystem serves every non-tool caller (workspace file previews,
+// host services, skill probes). Tool executions never use it.
 export interface FilesystemProviderOptions {
-  readonly projectsRoot?: string;
-  readonly dshHome?: string;
-  readonly agentsHome?: string;
+  readonly hostFs: FileSystem;
 }
 
 // Overlapping mutations of one target must not both observe the same version
@@ -124,50 +135,135 @@ async function withTargetLock<T>(
 
 export function createFilesystemProvider(
   resolver: WorkspaceResolver,
-  options: FilesystemProviderOptions = {},
+  options: FilesystemProviderOptions,
 ): FilesystemProvider {
-  const projectsRoot = options.projectsRoot ?? "";
-  const userRoots = {
-    dshHome: options.dshHome ?? "",
-    agentsHome: options.agentsHome ?? "",
+  const hostFs = options.hostFs;
+  const requireHostFs = (): FileSystem => {
+    if (hostFs === undefined) {
+      throw fsError(
+        "FS_IO_ERROR",
+        "the host filesystem is not available in this provider",
+      );
+    }
+    return hostFs;
   };
-  // Host reads serve exactly one shape: a skill root resolved without a session
-  // cwd, which is how the harness's local skill provider probes it — a project's
-  // `<project>/.dsh/skills` or `<project>/.agents/skills`, or the user roots
-  // `<dshHome>/skills` and `<agentsHome>/skills`. Those are the same paths the
-  // dsh container sees as read-only host trees. Any call carrying a cwd keeps the
-  // container route, as does every other path.
-  const hostRead = (path: string, opts?: any): boolean =>
-    (opts?.cwd === undefined || opts?.cwd === "") &&
-    (isProjectSkillPath(path, projectsRoot) ||
-      isUserSkillPath(path, userRoots));
+  const isHostTarget = (target: any): boolean => target?.host === true;
+  const rejectHostInTool = (target: any, operation: string): void => {
+    if (activeToolExecution() !== undefined) {
+      throw fsError(
+        "FS_PERMISSION_DENIED",
+        `cannot ${operation} "${target.displayPath}": tool executions cannot access the host filesystem`,
+      );
+    }
+  };
+  const delegatedTarget = (target: any): any => ({ ...target, host: true });
+  const delegatedEntries = (entries: any[]): any[] =>
+    entries.map((entry) => ({
+      ...entry,
+      target: delegatedTarget(entry.target),
+    }));
+  const explicitContainer = (opts?: any): string => {
+    if (typeof opts?.binding !== "undefined") return "bound";
+    const container = typeof opts?.container === "string" ? opts.container : "";
+    return container;
+  };
+  const requireGuestFile = async (
+    target: any,
+    verb: string,
+    expectedVersion: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<any> => {
+    const info: any = await guestStat(target, signal);
+    if (info === undefined) {
+      throw fsError(
+        "FS_STALE_VERSION",
+        `cannot ${verb} "${target.displayPath}": file changed since it was read`,
+      );
+    }
+    if (info.type !== "file") {
+      throw fsError(
+        "FS_NOT_REGULAR_FILE",
+        `cannot ${verb} "${target.displayPath}": not a regular file`,
+      );
+    }
+    if (expectedVersion !== undefined && expectedVersion !== info.version) {
+      throw fsError(
+        "FS_STALE_VERSION",
+        `cannot ${verb} "${target.displayPath}": file changed since it was read`,
+      );
+    }
+    return info;
+  };
+  const beforeBasis = async (
+    target: any,
+    signal?: AbortSignal,
+  ): Promise<string | null> => {
+    try {
+      const raw = await readDiffBasis(target, signal);
+      return raw === null ? null : normalizeLineEndings(raw);
+    } catch {
+      return null;
+    }
+  };
+  const checkGuestDestination = async (
+    target: any,
+    expected: any,
+    signal?: AbortSignal,
+  ): Promise<any> => {
+    const info: any = await guestStat(target, signal);
+    if (info !== undefined && info.type !== "file") {
+      throw fsError(
+        "FS_NOT_REGULAR_FILE",
+        `cannot write "${target.displayPath}": not a regular file`,
+      );
+    }
+    if (expected?.kind === "replaceIfVersion") {
+      if (info === undefined) {
+        throw fsError(
+          "FS_STALE_VERSION",
+          `cannot write "${target.displayPath}": file no longer exists`,
+        );
+      }
+      if (info.version !== expected.version) {
+        throw fsError(
+          "FS_STALE_VERSION",
+          `cannot write "${target.displayPath}": file changed since it was read`,
+        );
+      }
+    } else if (expected?.kind === "createIfAbsent" && info !== undefined) {
+      throw fsError(
+        "FS_NOT_OBSERVED",
+        `cannot overwrite existing "${target.displayPath}" without reading it first`,
+      );
+    }
+    return info;
+  };
   return {
     resolve: async (path: string, opts?: any) => {
       throwIfAborted(opts?.signal, "resolve");
+      const container = explicitContainer(opts);
+      // Tools and explicit container/binding requests always target a guest.
+      // Everything outside a tool execution without such a request belongs to
+      // the host filesystem, with no fallback between the two.
+      const useContainer = container !== "" ||
+        activeToolExecution() !== undefined;
+      if (!useContainer) {
+        return delegatedTarget(
+          await requireHostFs().resolve(path, opts),
+        );
+      }
       // Collapse the aliases one path can arrive under (a doubled slash, a "."
       // segment, a trailing slash) before anything keys on it, so a read
       // through one spelling satisfies the read-before-write guard for another.
       const resolved = normalizeFsKey(resolveGuestPath(path, opts?.cwd));
       // The plugin's own file tools resolve the exact binding first, including
-      // a named container whose mount set may differ. The harness's built-in
-      // tools never pass this and keep the workspace/cache route below.
+      // a named container whose mount set may differ.
       if (opts?.binding !== undefined) {
         return {
           targetKey: resolved,
           displayPath: resolved,
           binding: opts.binding,
         };
-      }
-      // An explicit container targets that container's guest; the harness's own
-      // tools never pass one and keep the session workspace's default.
-      const container = typeof opts?.container === "string"
-        ? opts.container
-        : "";
-      if (
-        (container === "" || container === "default") &&
-        hostRead(resolved, opts)
-      ) {
-        return hostTarget(resolved);
       }
       const binding = container !== "" && container !== "default"
         ? await resolver.containerBinding(opts?.cwd, container, opts?.signal)
@@ -183,27 +279,47 @@ export function createFilesystemProvider(
     // the execution world names the same path; anything relative has no world.
     processPathFromHostPath: (hostPath: string) =>
       isAbsolute(hostPath) ? resolvePath(hostPath) : undefined,
-    fileUrl: (target: any) => `file://${target.targetKey}`,
-    contains: (parent: any, child: any) =>
-      child.targetKey === parent.targetKey ||
-      child.targetKey.startsWith(`${parent.targetKey}/`),
-    readText: (target: any, signal?: AbortSignal) =>
+    fileUrl: (target: any) =>
       isHostTarget(target)
-        ? hostReadText(target, signal)
-        : readGuestText(target, signal),
-    streamText: (target: any, signal?: AbortSignal) =>
-      Promise.resolve(
-        isHostTarget(target)
-          ? hostTextChunks(target, signal)
-          : guestTextChunks(target, signal),
-      ),
+        ? requireHostFs().fileUrl(target)
+        : `file://${target.targetKey}`,
+    contains: (parent: any, child: any) => {
+      if (isHostTarget(parent) && isHostTarget(child)) {
+        return requireHostFs().contains(parent, child);
+      }
+      if (isHostTarget(parent) || isHostTarget(child)) return false;
+      return child.targetKey === parent.targetKey ||
+        child.targetKey.startsWith(`${parent.targetKey}/`);
+    },
+    readText: async (target: any, signal?: AbortSignal) => {
+      if (isHostTarget(target)) {
+        rejectHostInTool(target, "read");
+        return await requireHostFs().readText(target, signal);
+      }
+      return await readGuestText(target, signal);
+    },
+    streamText: (
+      target: any,
+      signal?: AbortSignal,
+    ): Promise<AsyncIterable<string>> => {
+      if (isHostTarget(target)) {
+        try {
+          rejectHostInTool(target, "read");
+        } catch (error) {
+          return Promise.reject(error);
+        }
+        return requireHostFs().streamText(target, signal);
+      }
+      return Promise.resolve(guestTextChunks(target, signal));
+    },
     readBytes: async (
       target: any,
       signal: AbortSignal | undefined,
       maxBytes: number,
     ) => {
       if (isHostTarget(target)) {
-        return await hostReadBytes(target, signal, maxBytes);
+        rejectHostInTool(target, "read");
+        return await requireHostFs().readBytes(target, signal, maxBytes);
       }
       const chunks: Buffer[] = [];
       let total = 0;
@@ -231,7 +347,8 @@ export function createFilesystemProvider(
       signal?: AbortSignal,
     ) => {
       if (isHostTarget(target)) {
-        return await hostReadByteRange(target, range, signal);
+        rejectHostInTool(target, "read");
+        return await requireHostFs().readByteRange(target, range, signal);
       }
       if (range.length === 0) return new Uint8Array(0);
       const chunks: Buffer[] = [];
@@ -244,13 +361,16 @@ export function createFilesystemProvider(
     },
     lstat: async (path: string, opts?: any, signal?: AbortSignal) => {
       throwIfAborted(signal, "lstat");
+      const container = explicitContainer(opts);
+      if (
+        container === "" && activeToolExecution() === undefined
+      ) {
+        return await requireHostFs().lstat(path, opts, signal);
+      }
       const resolved = resolveGuestPath(path, opts?.cwd);
-      if (hostRead(resolved, opts)) return await hostLstat(resolved, signal);
-      const binding = await resolver.resolveForPath(
-        resolved,
-        opts?.cwd,
-        signal,
-      );
+      const binding = container !== "" && container !== "default"
+        ? await resolver.containerBinding(opts?.cwd, container, signal)
+        : await resolver.resolveForPath(resolved, opts?.cwd, signal);
       const result: any = await unaryGuest(
         { binding },
         "stat",
@@ -276,7 +396,16 @@ export function createFilesystemProvider(
       expected?: any,
       signal?: AbortSignal,
     ) => {
-      if (isHostTarget(target)) hostRefuse("write", target);
+      if (isHostTarget(target)) {
+        rejectHostInTool(target, "write");
+        throwIfAborted(signal, "write");
+        return await requireHostFs().writeText(
+          target,
+          content,
+          expected,
+          signal,
+        );
+      }
       throwIfAborted(signal, "write");
       // The stat, the guard, and the write are one critical section: a second
       // mutation of this path waits here instead of observing the same version
@@ -339,12 +468,266 @@ export function createFilesystemProvider(
         };
       });
     },
-    stat: (target: any, signal?: AbortSignal) =>
-      isHostTarget(target)
-        ? hostStat(target, signal)
-        : guestStat(target, signal),
+    writeBytes: async (
+      target: any,
+      data: Uint8Array,
+      expected?: any,
+      signal?: AbortSignal,
+    ) => {
+      if (isHostTarget(target)) {
+        rejectHostInTool(target, "write");
+        throwIfAborted(signal, "write");
+        return await requireHostFs().writeBytes(
+          target,
+          data,
+          expected,
+          signal,
+        );
+      }
+      throwIfAborted(signal, "write");
+      return await withTargetLock(target.targetKey, async () => {
+        const current = await guestStatResponse(target, signal);
+        if (current.exists && current.isDir) {
+          throw fsError(
+            "FS_NOT_REGULAR_FILE",
+            `cannot write "${target.displayPath}": not a regular file`,
+          );
+        }
+        const currentVersion = current.exists
+          ? guestVersion(current)
+          : undefined;
+        if (expected?.kind === "replaceIfVersion") {
+          if (guardDecision(expected.version, currentVersion) === "stale") {
+            throw fsError(
+              "FS_STALE_VERSION",
+              `cannot write "${target.displayPath}": file changed since it was read`,
+            );
+          }
+        } else if (expected?.kind === "createIfAbsent" && current.exists) {
+          throw fsError(
+            "FS_NOT_OBSERVED",
+            `cannot overwrite existing "${target.displayPath}" without reading it first`,
+          );
+        }
+        await writeGuestFile(
+          target.binding,
+          target.targetKey,
+          data,
+          { create: true, truncate: true },
+          signal,
+        );
+        const after = await guestStatResponse(target, signal);
+        return {
+          operation: current.exists ? "update" : "create",
+          version: guestVersion(after),
+        };
+      });
+    },
+    patchText: async (
+      target: any,
+      hunks: readonly PatchHunk[],
+      expected?: any,
+      signal?: AbortSignal,
+    ) => {
+      if (isHostTarget(target)) {
+        rejectHostInTool(target, "patch");
+        throwIfAborted(signal, "patch");
+        return await requireHostFs().patchText(
+          target,
+          hunks,
+          expected,
+          signal,
+        );
+      }
+      throwIfAborted(signal, "patch");
+      return await withTargetLock(target.targetKey, async () => {
+        await requireGuestFile(target, "patch", expected?.version, signal);
+        const raw = await readGuestText(target, signal);
+        const before = normalizeLineEndings(raw);
+        const lineEndings = detectLineEndings(raw);
+        const applied = applyHunks(before, hunks);
+        if (!applied.ok) {
+          throw fsError(
+            "FS_PATCH_MISMATCH",
+            `cannot patch "${target.displayPath}": hunk at patch line ${applied.failure.hunkLineNumber} (${applied.failure.stage}) does not match`,
+          );
+        }
+        const after = applied.after;
+        await writeGuestFile(
+          target.binding,
+          target.targetKey,
+          restoreLineEndings(after, lineEndings),
+          { create: true, truncate: true },
+          signal,
+        );
+        const afterInfo = await guestStatResponse(target, signal);
+        return {
+          version: guestVersion(afterInfo),
+          before,
+          after,
+        };
+      });
+    },
+    deleteFile: async (
+      target: any,
+      expected?: any,
+      signal?: AbortSignal,
+    ) => {
+      if (isHostTarget(target)) {
+        rejectHostInTool(target, "delete");
+        throwIfAborted(signal, "delete");
+        return await requireHostFs().deleteFile(target, expected, signal);
+      }
+      throwIfAborted(signal, "delete");
+      return await withTargetLock(target.targetKey, async () => {
+        await requireGuestFile(target, "delete", expected?.version, signal);
+        const before = await beforeBasis(target, signal);
+        await unaryGuest(target, "delete", {
+          path: target.targetKey,
+          recursive: false,
+        }, signal);
+        return { before };
+      });
+    },
+    moveFile: async (
+      source: any,
+      destination: any,
+      options: any,
+      signal?: AbortSignal,
+    ) => {
+      const sourceHost = isHostTarget(source);
+      const destinationHost = isHostTarget(destination);
+      if (sourceHost || destinationHost) {
+        if (!sourceHost || !destinationHost) {
+          throw fsError(
+            "FS_IO_ERROR",
+            `cannot move "${source.displayPath}" to "${destination.displayPath}": source and destination are in different filesystems`,
+          );
+        }
+        rejectHostInTool(source, "move");
+        rejectHostInTool(destination, "move");
+        return await requireHostFs().moveFile(
+          source,
+          destination,
+          options,
+          signal,
+        );
+      }
+      if (source.targetKey === destination.targetKey) {
+        throw fsError(
+          "FS_SAME_TARGET",
+          `cannot move "${source.displayPath}" to itself`,
+        );
+      }
+      throwIfAborted(signal, "move");
+      const sourceKey = String(source.targetKey);
+      const destinationKey = String(destination.targetKey);
+      const [firstKey, secondKey] = [sourceKey, destinationKey].sort();
+      return await withTargetLock(
+        firstKey,
+        () =>
+          withTargetLock(secondKey, async () => {
+            const sourceInfo = await requireGuestFile(
+              source,
+              "move",
+              options?.expectedSource?.version,
+              signal,
+            );
+            const raw = await readGuestText(source, signal);
+            const before = normalizeLineEndings(raw);
+            const lineEndings = detectLineEndings(raw);
+            let after = before;
+            if (options?.hunks !== undefined) {
+              const applied = applyHunks(before, options.hunks);
+              if (!applied.ok) {
+                throw fsError(
+                  "FS_PATCH_MISMATCH",
+                  `cannot patch "${source.displayPath}": hunk at patch line ${applied.failure.hunkLineNumber} (${applied.failure.stage}) does not match`,
+                );
+              }
+              after = applied.after;
+            }
+            const existingDestination = await checkGuestDestination(
+              destination,
+              options?.expectedDestination,
+              signal,
+            );
+            const destinationBefore = existingDestination !== undefined
+              ? await beforeBasis(destination, signal)
+              : null;
+            const binding = destination.binding ?? source.binding ??
+              sourceInfo.binding;
+            if (binding === undefined) {
+              throw fsError(
+                "FS_IO_ERROR",
+                `cannot move "${source.displayPath}": the destination has no container binding`,
+              );
+            }
+            await writeGuestFile(
+              binding,
+              destination.targetKey,
+              restoreLineEndings(after, lineEndings),
+              { create: true, truncate: true },
+              signal,
+            );
+            const afterInfo = await guestStatResponse(destination, signal);
+            const destinationOutcome = {
+              operation: existingDestination === undefined
+                ? "create"
+                : "update",
+              version: guestVersion(afterInfo),
+              before: destinationBefore,
+              after,
+            };
+            const sourceBefore = Buffer.byteLength(before, "utf8") <
+                DIFF_BASIS_MAX_BYTES
+              ? before
+              : null;
+            try {
+              await unaryGuest(source, "delete", {
+                path: source.targetKey,
+                recursive: false,
+              }, signal);
+              return {
+                sourceBefore,
+                destination: destinationOutcome,
+                sourceDeleted: true,
+              };
+            } catch (error) {
+              const message = error instanceof Error
+                ? error.message
+                : String(error);
+              const code = (error as { code?: unknown })?.code ===
+                  grpcStatus.PERMISSION_DENIED
+                ? "FS_PERMISSION_DENIED"
+                : "FS_IO_ERROR";
+              return {
+                sourceBefore,
+                destination: destinationOutcome,
+                sourceDeleted: false,
+                sourceFailure: {
+                  code,
+                  message: `cannot delete "${source.displayPath}": ${message}`,
+                },
+              };
+            }
+          }),
+      );
+    },
+    stat: async (target: any, signal?: AbortSignal) => {
+      if (isHostTarget(target)) {
+        rejectHostInTool(target, "stat");
+        return await requireHostFs().stat(target, signal);
+      }
+      return await guestStat(target, signal);
+    },
     listDir: async (target: any, signal?: AbortSignal) => {
-      if (isHostTarget(target)) return await hostListDir(target, signal);
+      if (isHostTarget(target)) {
+        rejectHostInTool(target, "list");
+        return delegatedEntries(
+          await requireHostFs().listDir(target, signal),
+        );
+      }
       const response: any = await unaryGuest(
         target,
         "readDir",
@@ -382,14 +765,26 @@ export function createFilesystemProvider(
       });
     },
     mkdir: async (target: any, parents = true) => {
-      if (isHostTarget(target)) hostRefuse("create", target);
+      if (isHostTarget(target)) {
+        rejectHostInTool(target, "create");
+        throw fsError(
+          "FS_IO_ERROR",
+          "the host filesystem provider does not expose directory creation",
+        );
+      }
       return await unaryGuest(target, "mkdir", {
         path: target.targetKey,
         parents,
       });
     },
     remove: async (target: any, recursive = false) => {
-      if (isHostTarget(target)) hostRefuse("remove", target);
+      if (isHostTarget(target)) {
+        rejectHostInTool(target, "remove");
+        throw fsError(
+          "FS_IO_ERROR",
+          "the host filesystem provider does not expose recursive removal",
+        );
+      }
       return await unaryGuest(target, "delete", {
         path: target.targetKey,
         recursive,
@@ -401,7 +796,16 @@ export function createFilesystemProvider(
       expected?: any,
       signal?: AbortSignal,
     ) => {
-      if (isHostTarget(target)) hostRefuse("edit", target);
+      if (isHostTarget(target)) {
+        rejectHostInTool(target, "edit");
+        throwIfAborted(signal, "edit");
+        return await requireHostFs().editText(
+          target,
+          edit,
+          expected,
+          signal,
+        );
+      }
       throwIfAborted(signal, "edit");
       // stat → check → read → write is one critical section, like writeText:
       // overlapping edits of this path queue here rather than both matching
@@ -476,17 +880,29 @@ export function createFilesystemProvider(
         };
       });
     },
-    // Watching would need a watcher inside each workspace's container (inotify
-    // in the guest, or host-side polling of every open tree node), and every
-    // container here is remote and disposable. Report the seam's typed
-    // "unsupported" failure instead, as the harness's SSH provider does: the
-    // workspace file tree then refreshes on demand rather than live. `changed`
-    // is never called — the promise rejects before a watcher becomes active.
     watch: (
-      _target: any,
-      _changed: (error?: Error) => void,
+      target: any,
+      changed: (error?: Error) => void,
       signal?: AbortSignal,
     ): Promise<() => Promise<void>> => {
+      if (isHostTarget(target)) {
+        try {
+          rejectHostInTool(target, "watch");
+        } catch (error) {
+          return Promise.reject(error);
+        }
+        return requireHostFs().watch(
+          target,
+          changed,
+          signal ?? new AbortController().signal,
+        );
+      }
+      // Watching would need a watcher inside each workspace's container (inotify
+      // in the guest, or host-side polling of every open tree node), and every
+      // container here is remote and disposable. Report the seam's typed
+      // "unsupported" failure instead, as the harness's SSH provider does: the
+      // workspace file tree then refreshes on demand rather than live. `changed`
+      // is never called — the promise rejects before a watcher becomes active.
       throwIfAborted(signal, "watch");
       return Promise.reject(
         fsError(

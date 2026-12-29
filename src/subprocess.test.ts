@@ -11,11 +11,24 @@ import {
   spawnSpec,
 } from "./test-support.js";
 import {
-  createSubprocessProvider,
+  createSubprocessProvider as createRealSubprocessProvider,
   globCwd,
   outputReader,
   remoteArgv,
 } from "./index.js";
+import { runInToolExecution } from "./tool-execution.js";
+
+function createSubprocessProvider(resolver: any): any {
+  const provider = createRealSubprocessProvider(resolver);
+  return {
+    ...provider,
+    spawn: (spec: any) =>
+      runInToolExecution(
+        { sessionId: "test-session" },
+        () => provider.spawn(spec),
+      ),
+  };
+}
 import { SubprocessExecutableNotFoundError } from "@deepseek-ai/dsh-subprocess";
 
 test("globCwd runs a discovery listing from its absolute search root", () => {
@@ -214,6 +227,7 @@ test("spawnTerminal drives the guest terminal stream", async () => {
   const handle = await provider.spawnTerminal({
     argv: ["bash"],
     cwd: "/projects/team",
+    env: { DSH_SESSION_ID: "s1" },
     rows: 24,
     cols: 80,
     terminalType: "xterm-256color",
@@ -610,6 +624,7 @@ test("subprocess provider disposes a live terminal", async () => {
   const handle = await provider.spawnTerminal({
     argv: ["bash"],
     cwd: "/projects/team",
+    env: { DSH_SESSION_ID: "s1" },
     rows: 24,
     cols: 80,
     graceMs: 1000,
@@ -618,4 +633,61 @@ test("subprocess provider disposes a live terminal", async () => {
   provider.dispose();
   assert.equal(fake.closed, true, "disposal closes the terminal");
   assert.equal(fake.ended, true, "disposal ends the terminal stream");
+});
+
+test("subprocess spawn without a tool execution or session context is refused", async () => {
+  let asked = 0;
+  const resolver = {
+    resolve: async () => {
+      asked++;
+      return { guest: {}, token: "t" };
+    },
+    resolveSession: async () => {
+      asked++;
+      return { guest: {}, token: "t" };
+    },
+  };
+  const provider = createRealSubprocessProvider(resolver as any);
+  const handle = provider.spawn(spawnSpec());
+  await assert.rejects(
+    () => handle.done,
+    /requires a tool execution or an explicit session context/,
+  );
+  assert.equal(asked, 0);
+});
+
+test("subprocess spawn outside tools uses only an explicit session env", async () => {
+  const asked: string[] = [];
+  const fake = spawnGuest();
+  const provider = createRealSubprocessProvider({
+    resolve: async () => {
+      asked.push("resolve");
+      throw new Error("the path route must not be used");
+    },
+    resolveSession: async (sessionId: string) => {
+      asked.push(`session:${sessionId}`);
+      return fake.resolver.resolve();
+    },
+  } as any);
+  const handle = provider.spawn(
+    spawnSpec({ env: { DSH_SESSION_ID: "s1" } }),
+  );
+  await handle.done;
+  assert.deepEqual(asked, ["session:s1"]);
+});
+
+test("spawnTerminal requires an explicit session id", async () => {
+  const provider = createRealSubprocessProvider(
+    fakeTerminalResolver(new FakeTerminalCall()) as any,
+  );
+  await assert.rejects(
+    () =>
+      provider.spawnTerminal({
+        argv: ["bash"],
+        cwd: "/projects/team",
+        rows: 24,
+        cols: 80,
+      }),
+    /requires an explicit session id/,
+  );
 });

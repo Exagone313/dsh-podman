@@ -2,8 +2,7 @@
 //
 // SPDX-License-Identifier: MIT
 
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import {
   isSandboxEscalation,
   preExecutePolicy,
@@ -36,6 +35,7 @@ import { dshVersion } from "./dsh-version.js";
 import { registerTerminalRoutes } from "./terminal-route.js";
 import { TerminalSessions } from "./terminal-sessions.js";
 import { type Config } from "./settings-schema.js";
+import { runInToolExecution, sessionIdOfToolAgent } from "./tool-execution.js";
 import { WorkspaceResolver } from "./workspace-binding.js";
 import {
   registerWorkingDirectoryAccess,
@@ -47,6 +47,10 @@ export const name = "podman";
 export const inject = ["tools", "workspaceRegistry"];
 
 export function apply(ctx: any, config: Config): void {
+  // Mark every tool dispatch so the filesystem and subprocess providers can
+  // choose the container route by execution category. Nested calls inherit the
+  // same async scope.
+  registerToolExecutionContext(ctx);
   // Approval text follows the session language: the browser client records its
   // active locale in the plugin's own volatile `uiLocale` preference, so the
   // value is always read live and an unset one renders in English.
@@ -144,20 +148,17 @@ export function apply(ctx: any, config: Config): void {
   const subprocess = createSubprocessProvider(resolver);
   ctx.provide("subprocess", subprocess);
   ctx.effect(() => () => subprocess.dispose(), "podman: subprocess cleanup");
-  // The projects root is what the harness builds a project's skill roots under,
-  // and the two user homes are what it builds the user-level skill roots under
-  // (`$DSH_HOME` or `~/.dsh`, `$DSH_AGENTS_HOME` or `~/.agents`). The provider
-  // reads those roots from the host filesystem when a caller passes no session
-  // cwd, which is the shape the local skill provider probes with; every other
-  // call keeps the container route.
-  const home = homedir();
+  // DSH's own local backend serves every filesystem call made outside a tool
+  // execution (workspace file previews, host services, skill probes). It is
+  // instantiated on an isolated `fs` scope so it does not register a second
+  // root `ctx.fs` service. Tool executions use the container route instead.
+  const hostFs = new LocalFileSystem(
+    ctx.isolate("fs"),
+    { cwd: process.cwd(), diffBasisMaxBytes: 10 * 1024 * 1024 },
+  );
   ctx.provide(
     "fs",
-    createFilesystemProvider(resolver, {
-      projectsRoot: process.env.DSH_PODMAN_PROJECTS_ROOT ?? "/projects",
-      dshHome: process.env.DSH_HOME ?? join(home, ".dsh"),
-      agentsHome: process.env.DSH_AGENTS_HOME ?? join(home, ".agents"),
-    }),
+    createFilesystemProvider(resolver, { hostFs }),
   );
   // Oversized tool results spill inside the session's container, so the agent
   // can read them back with the container file tools; the harness's local
@@ -208,6 +209,27 @@ export function apply(ctx: any, config: Config): void {
     resolver,
     terminalSessions,
     ctx.workspaceRegistry,
+  );
+}
+
+// registerToolExecutionContext wraps the tools/execute waterfall in an async
+// scope carrying the dispatch's agent session. Providers consult this scope to
+// distinguish tool executions (always containers) from host operations (always
+// the DSH host filesystem).
+export function registerToolExecutionContext(ctx: any): void {
+  ctx.on(
+    "tools/execute",
+    (exec: any, next: () => Promise<unknown>) => {
+      const sessionId = sessionIdOfToolAgent(exec?.agent);
+      const callId = typeof exec?.callId === "string" ? exec.callId : undefined;
+      return runInToolExecution(
+        {
+          ...(sessionId !== undefined ? { sessionId } : {}),
+          ...(callId !== undefined ? { callId } : {}),
+        },
+        () => next(),
+      );
+    },
   );
 }
 

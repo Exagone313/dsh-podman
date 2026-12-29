@@ -16,6 +16,7 @@ import {
   unaryGuest,
   withWorkdirContext,
 } from "./guest-rpc.js";
+import { activeToolExecution } from "./tool-execution.js";
 import {
   metadata,
   PTC_CONTAINER,
@@ -35,6 +36,14 @@ const PTC_SCRATCH_CWD = "/tmp";
 // service and dynamic ranges.
 const PTC_UID_MIN = 1001;
 const PTC_UID_MAX = 10000;
+
+// envSessionId reads the explicit session identity a host terminal caller puts
+// on the process environment.
+function envSessionId(env: unknown): string | undefined {
+  if (typeof env !== "object" || env === null) return undefined;
+  const value = (env as Record<string, unknown>).DSH_SESSION_ID;
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
 
 // PtcUidPool hands out one numeric identity per running control spawn. It is
 // bounded on purpose: running out is an explicit failure, never a fallback to a
@@ -249,6 +258,8 @@ export function createSubprocessProvider(
       const runCwd = wantsControl
         ? PTC_SCRATCH_CWD
         : globCwd(spec.argv, spec.cwd) ?? spec.cwd;
+      const active = activeToolExecution();
+      const sessionId = envSessionId(spec.env);
       const resolved = wantsControl
         ? resolver.ptcBinding().catch((error: unknown) => {
           const detail = error instanceof Error ? error.message : String(error);
@@ -261,7 +272,15 @@ export function createSubprocessProvider(
             } for this control spawn: ${detail}`,
           );
         })
-        : resolver.resolve(spec.cwd);
+        : active !== undefined
+        ? resolver.resolve(spec.cwd)
+        : sessionId !== undefined
+        ? resolver.resolveSession(sessionId, spec.cwd)
+        : Promise.reject(
+          new Error(
+            "subprocess spawn requires a tool execution or an explicit session context",
+          ),
+        );
       const done = resolved.then(
         async (binding) => {
           processBinding = binding;
@@ -505,7 +524,13 @@ export function createSubprocessProvider(
         throw new Error("argv must contain a program");
       }
       spec.signal?.throwIfAborted();
-      const binding = await resolver.resolveForPath(spec.cwd, spec.cwd);
+      const sessionId = envSessionId(spec.env);
+      if (sessionId === undefined) {
+        throw new Error(
+          "terminal spawn requires an explicit session id (DSH_SESSION_ID)",
+        );
+      }
+      const binding = await resolver.resolveSession(sessionId, spec.cwd);
       const terminal = openGuestTerminal(binding, {
         argv: spec.argv,
         cwd: spec.cwd,

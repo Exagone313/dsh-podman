@@ -485,7 +485,12 @@ export async function preExecutePolicy(
     locale: ReasonLocale,
   ) => Promise<ReadOnlyShellDecision>,
   readTemplateLoadSummary?: (
-    request: { template: string; container: string; cwd?: string },
+    request: {
+      template: string;
+      container: string;
+      cwd?: string;
+      sessionId?: string;
+    },
   ) => Promise<TemplateLoadSummary | undefined>,
   readCwd?: (exec: any) => unknown,
 ): Promise<unknown> {
@@ -545,7 +550,11 @@ export async function preExecutePolicy(
   ) {
     return decision;
   }
-  const request = templateLoadSummaryRequest(parsed, sessionCwd);
+  const sessionId = typeof (session as { id?: unknown } | undefined)?.id ===
+      "string"
+    ? (session as { id: string }).id
+    : undefined;
+  const request = templateLoadSummaryRequest(parsed, sessionCwd, sessionId);
   if (request === undefined) return decision;
   let summary: TemplateLoadSummary | undefined;
   try {
@@ -565,7 +574,13 @@ export async function preExecutePolicy(
 function templateLoadSummaryRequest(
   args: Record<string, unknown> | undefined,
   sessionCwd: unknown,
-): { template: string; container: string; cwd?: string } | undefined {
+  sessionId: string | undefined,
+): {
+  template: string;
+  container: string;
+  cwd?: string;
+  sessionId?: string;
+} | undefined {
   const template = typeof args?.template === "string" && args.template !== ""
     ? args.template
     : undefined;
@@ -579,6 +594,7 @@ function templateLoadSummaryRequest(
     ...(typeof sessionCwd === "string" && sessionCwd !== ""
       ? { cwd: sessionCwd }
       : {}),
+    ...(sessionId !== undefined ? { sessionId } : {}),
   };
 }
 

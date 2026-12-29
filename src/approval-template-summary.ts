@@ -35,6 +35,7 @@ export interface TemplateLoadSummaryRequest {
   template: string;
   container: string;
   cwd?: string;
+  sessionId?: string;
 }
 
 // The fields of the existing container the removal counts read. It is the
@@ -58,6 +59,7 @@ export async function readTemplateLoadSummary(
       (resolver as any).registry,
       projectsRoot,
       request.cwd,
+      request.sessionId,
     );
     const file = await readProjectTemplate(
       workspace.projectPath,

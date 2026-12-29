@@ -12,6 +12,12 @@ import {
 import { mergeDefaultEnv } from "./container-env.js";
 import { pinnedDshVersion } from "./dsh-version.js";
 import { normalizeFsKey } from "./fs-key.js";
+import { activeToolExecution } from "./tool-execution.js";
+import {
+  extraWorkspaceDirectory,
+  unsupportedExtraDirectoryError,
+  workspaceDirectory,
+} from "./workspace-environment.js";
 import { isAbsolute, join } from "node:path";
 import { VERSION } from "./generated/version.js";
 
@@ -40,6 +46,13 @@ export interface WorkspaceBinding {
 // the session's workspace nor covered by a mount of its default container. The
 // access listener uses it to distinguish that recoverable case from a
 // container that is merely not ready.
+interface WorkspaceInfo {
+  readonly workspace: any;
+  readonly root: string;
+  readonly slug: string;
+  readonly projectName: string;
+}
+
 export class WorkingDirectoryUnreachableError extends Error {
   constructor(message: string) {
     super(message);
@@ -143,15 +156,118 @@ export class WorkspaceResolver {
     this.forgetMounted(slug);
   }
   async resolve(cwd: unknown, signal?: AbortSignal): Promise<WorkspaceBinding> {
+    const sessionId = this.activeSessionId();
+    if (sessionId !== undefined) {
+      return this.resolveSessionBinding(sessionId, cwd, signal);
+    }
     const mounted = this.mountedCwd(cwd);
     if (mounted !== undefined) return mounted;
     const workspace = await this.workspaceForCwd(cwd);
-    const key = workspaceSlug(workspace.id);
-    const projectName = projectNameForPath(
-      this.getConfig().projectsRoot,
-      workspace.path,
+    const info = this.workspaceInfo(workspace);
+    return this.defaultBindingForWorkspace(info, cwd, signal);
+  }
+  // resolveSession resolves a session's workspace directly, without consulting
+  // a path or the mounted-cwd cache. Tool executions and host operations that
+  // have an explicit session use it.
+  async resolveSession(
+    sessionId: string,
+    cwd: unknown,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceBinding> {
+    if (typeof sessionId !== "string" || sessionId === "") {
+      throw new Error("a session id is required to resolve a workspace");
+    }
+    return this.resolveSessionBinding(sessionId, cwd, signal);
+  }
+  // resolveWorkspaceBySlug resolves an explicitly named workspace and optional
+  // named container without asking a path owner question.
+  async resolveWorkspaceBySlug(
+    slug: string,
+    container = "default",
+    signal?: AbortSignal,
+  ): Promise<WorkspaceBinding> {
+    const workspace = this.workspaceBySlug(slug);
+    if (workspace === undefined) {
+      throw new Error(`unknown workspace ${JSON.stringify(slug)}`);
+    }
+    const info = this.workspaceInfo(workspace);
+    if (container === "" || container === "default") {
+      return this.defaultBindingForWorkspace(info, undefined, signal);
+    }
+    return this.containerBindingForWorkspace(
+      info,
+      container,
+      undefined,
+      signal,
     );
-    const binding = await this.ready(key, projectName, signal);
+  }
+  // resolveForSession resolves the default-container binding of a session and
+  // gives it the requested working directory as its default cwd when one is
+  // supplied.
+  private async resolveSessionBinding(
+    sessionId: string,
+    cwd: unknown,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceBinding> {
+    const info = await this.sessionWorkspace(sessionId);
+    return this.defaultBindingForWorkspace(info, cwd, signal);
+  }
+  private activeSessionId(explicit?: string): string | undefined {
+    if (explicit !== undefined) {
+      if (explicit === "") {
+        throw new Error("a session id is required to resolve a workspace");
+      }
+      return explicit;
+    }
+    const active = activeToolExecution();
+    if (active === undefined) return undefined;
+    if (typeof active.sessionId !== "string" || active.sessionId === "") {
+      throw new Error("the tool execution has no session context");
+    }
+    return active.sessionId;
+  }
+  private async sessionWorkspace(sessionId: string): Promise<WorkspaceInfo> {
+    if (typeof this.registry?.resolveBySession !== "function") {
+      throw new Error(
+        "the workspace registry does not support resolving a session to a workspace",
+      );
+    }
+    const workspace = await this.registry.resolveBySession(sessionId);
+    if (workspace === undefined) {
+      throw new Error(
+        `session ${
+          JSON.stringify(sessionId)
+        } does not belong to a DH workspace`,
+      );
+    }
+    return this.workspaceInfo(workspace);
+  }
+  private workspaceInfo(workspace: any): WorkspaceInfo {
+    const root = workspaceDirectory(this.registry, workspace);
+    const slug = workspaceSlug(workspace.id);
+    return {
+      workspace,
+      root,
+      slug,
+      projectName: projectNameForPath(this.getConfig().projectsRoot, root),
+    };
+  }
+  private workspaceBySlug(slug: string): any | undefined {
+    return (this.registry?.list?.() ?? []).find((workspace: any) =>
+      workspaceSlug(workspace.id) === slug
+    );
+  }
+  private rejectExtraDirectory(info: WorkspaceInfo, path: unknown): void {
+    const extra = extraWorkspaceDirectory(this.registry, info.workspace, path);
+    if (extra !== undefined) throw unsupportedExtraDirectoryError(extra);
+  }
+  private async defaultBindingForWorkspace(
+    info: WorkspaceInfo,
+    cwd: unknown,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceBinding> {
+    this.rejectExtraDirectory(info, cwd);
+    const binding = await this.ready(info.slug, info.projectName, signal);
     // The default container always keeps its project mount, so the session
     // directory is always mounted in it.
     const session = defaultCwdOf(cwd);
@@ -195,8 +311,13 @@ export class WorkspaceResolver {
     }
   }
   // workspaceSlugFor resolves the workspace that owns a cwd, including a
-  // mounted directory recorded by the working-directory listener.
+  // mounted directory recorded by the working-directory listener. A tool
+  // execution resolves by its session, never by a path or the cache.
   async workspaceSlugFor(cwd: unknown): Promise<string> {
+    const sessionId = this.activeSessionId();
+    if (sessionId !== undefined) {
+      return (await this.sessionWorkspace(sessionId)).slug;
+    }
     const mounted = this.mountedCwd(cwd);
     if (mounted?.workspaceSlug !== undefined && mounted.workspaceSlug !== "") {
       return mounted.workspaceSlug;
@@ -207,29 +328,31 @@ export class WorkspaceResolver {
   // resolveSessionDirectory validates and resolves a session working directory
   // against the session's own workspace and its default container's mounts.
   // The harness's working-directory service calls this through the access
-  // listener; the plugin's tools call it directly.
+  // listener with the agent's session id; the plugin's tools call it directly
+  // from their tool-execution scope.
   async resolveSessionDirectory(
     headerCwd: string,
     targetCwd: string,
     signal?: AbortSignal,
+    sessionId?: string,
   ): Promise<WorkspaceBinding> {
     if (!isAbsolute(targetCwd)) {
       throw new WorkingDirectoryUnreachableError(
         `working directory ${JSON.stringify(targetCwd)} must be absolute`,
       );
     }
-    const workspace = await this.workspaceForCwd(headerCwd);
+    const session = this.activeSessionId(sessionId);
+    const info = session !== undefined
+      ? await this.sessionWorkspace(session)
+      : this.workspaceInfo(await this.workspaceForCwd(headerCwd));
+    this.rejectExtraDirectory(info, targetCwd);
     // Resolve the session's own workspace through the readiness path rather
     // than the mounted-path cache: the cache deliberately skips the Ping that
     // refreshes a rotated agent credential, and the header is always a
     // registered workspace.
-    const binding = await this.ready(
-      workspaceSlug(workspace.id),
-      projectNameForPath(this.getConfig().projectsRoot, workspace.path),
-      signal,
-    );
+    const binding = await this.ready(info.slug, info.projectName, signal);
     const target = normalizeFsKey(targetCwd);
-    const root = normalizeFsKey(String(workspace.path));
+    const root = normalizeFsKey(info.root);
     if (target === root || target.startsWith(`${root}/`)) {
       return { ...binding, defaultCwd: target };
     }
@@ -250,12 +373,22 @@ export class WorkspaceResolver {
     workingCwd: string,
     container: string,
     signal?: AbortSignal,
+    sessionId?: string,
   ): Promise<WorkspaceBinding> {
-    const binding = await this.containerBinding(headerCwd, container, signal);
+    const session = this.activeSessionId(sessionId);
+    const info = session !== undefined
+      ? await this.sessionWorkspace(session)
+      : this.workspaceInfo(await this.workspaceForCwd(headerCwd));
+    if (workingCwd !== "") this.rejectExtraDirectory(info, workingCwd);
+    const binding = await this.containerBindingForWorkspace(
+      info,
+      container,
+      workingCwd,
+      signal,
+    );
     if (workingCwd === "") return binding;
     const target = normalizeFsKey(workingCwd);
-    const workspace = await this.workspaceForCwd(headerCwd);
-    const root = normalizeFsKey(String(workspace.path));
+    const root = normalizeFsKey(info.root);
     if (
       target === root || target.startsWith(`${root}/`) ||
       mountCovers(this.getConfig().projectsRoot, binding.mounts, target)
@@ -265,46 +398,59 @@ export class WorkspaceResolver {
     return binding;
   }
   // Resolve the workspace binding for a filesystem path when the caller did not
-  // supply a session working directory. The 0.1.5 `fs.resolve` contract allows
-  // `{ signal }` alone, and the workspace that CONTAINS the path is the only
-  // sensible owner, so match it by longest canonical-path prefix. A path
-  // outside every workspace is not in any container's filesystem, so it is
-  // reported as missing rather than failing the caller.
+  // supply a session working directory. Tool executions resolve their session
+  // first; a path-only call is accepted only when exactly one workspace contains
+  // the path, and several shared-directory owners are reported as ambiguous
+  // rather than silently choosing the first.
   async resolveForPath(
     path: string,
     cwd: unknown,
     signal?: AbortSignal,
   ): Promise<WorkspaceBinding> {
+    const sessionId = this.activeSessionId();
+    if (sessionId !== undefined) {
+      const info = await this.sessionWorkspace(sessionId);
+      if (isAbsolute(path)) this.rejectExtraDirectory(info, path);
+      return this.defaultBindingForWorkspace(info, cwd, signal);
+    }
     if (typeof cwd === "string" && cwd !== "") return this.resolve(cwd, signal);
     const mounted = this.mountedCwd(path);
     if (mounted !== undefined) return mounted;
-    if (isAbsolute(path)) {
-      const workspace = this.containingWorkspace(path);
-      if (workspace !== undefined) {
-        return this.resolve(String(workspace.path), signal);
-      }
+    if (!isAbsolute(path)) {
+      throw new Error(
+        `cannot resolve a DH workspace for path ${
+          JSON.stringify(path)
+        }; pass a session working directory`,
+      );
+    }
+    const workspace = this.uniqueContainingWorkspace(path);
+    if (workspace === undefined) {
       throw notFoundError(
         `no DH workspace contains path ${JSON.stringify(path)}`,
       );
     }
-    throw new Error(
-      `cannot resolve a DH workspace for path ${
-        JSON.stringify(path)
-      }; pass a session working directory`,
-    );
+    const info = this.workspaceInfo(workspace);
+    return this.defaultBindingForWorkspace(info, info.root, signal);
   }
-  private containingWorkspace(path: string): any | undefined {
+  private uniqueContainingWorkspace(path: string): any | undefined {
     const entries: any[] = this.registry?.list?.() ?? [];
-    let match: any | undefined;
+    const matches: { workspace: any; root: string }[] = [];
     for (const workspace of entries) {
-      const root = workspace?.path;
-      if (typeof root !== "string" || root === "") continue;
+      const root = normalizeFsKey(workspaceDirectory(this.registry, workspace));
       if (path !== root && !path.startsWith(`${root}/`)) continue;
-      if (match === undefined || root.length > String(match.path).length) {
-        match = workspace;
-      }
+      matches.push({ workspace, root });
     }
-    return match;
+    if (matches.length === 0) return undefined;
+    const longest = Math.max(...matches.map((match) => match.root.length));
+    const owners = matches.filter((match) => match.root.length === longest);
+    if (owners.length > 1) {
+      throw new Error(
+        `multiple DH workspaces contain path ${
+          JSON.stringify(path)
+        }; pass a session id or workspace identifier`,
+      );
+    }
+    return owners[0]!.workspace;
   }
   private async workspaceForCwd(cwd: unknown): Promise<any> {
     if (typeof cwd !== "string" || cwd === "") {
@@ -313,6 +459,22 @@ export class WorkspaceResolver {
           JSON.stringify(cwd)
         })`,
       );
+    }
+    if (typeof this.registry?.findByMainDirectory === "function") {
+      const matches = await this.registry.findByMainDirectory(cwd);
+      if (matches.length === 0) {
+        throw new Error(
+          `no DH workspace owns session cwd ${JSON.stringify(cwd)}`,
+        );
+      }
+      if (matches.length > 1) {
+        throw new Error(
+          `multiple DH workspaces share session cwd ${
+            JSON.stringify(cwd)
+          }; pass a session id or workspace identifier`,
+        );
+      }
+      return matches[0];
     }
     const workspace = await this.registry?.resolveByPath?.(cwd);
     if (workspace === undefined) {
@@ -323,21 +485,42 @@ export class WorkspaceResolver {
     return workspace;
   }
   resolveSlug(key: string, signal?: AbortSignal): Promise<WorkspaceBinding> {
-    return this.ready(key, key, signal);
+    return this.resolveWorkspaceBySlug(key, "default", signal);
   }
   async containerBinding(
     cwd: unknown,
     container: string,
     signal?: AbortSignal,
   ): Promise<WorkspaceBinding> {
-    const mounted = this.mountedCwd(cwd);
-    let slug: string;
-    if (mounted?.workspaceSlug !== undefined && mounted.workspaceSlug !== "") {
-      slug = mounted.workspaceSlug;
-    } else {
-      const workspace = await this.workspaceForCwd(cwd);
-      slug = workspaceSlug(workspace.id);
+    const sessionId = this.activeSessionId();
+    if (sessionId !== undefined) {
+      const info = await this.sessionWorkspace(sessionId);
+      return this.containerBindingForWorkspace(info, container, cwd, signal);
     }
+    const mounted = this.mountedCwd(cwd);
+    let info: WorkspaceInfo;
+    if (mounted?.workspaceSlug !== undefined && mounted.workspaceSlug !== "") {
+      const workspace = this.workspaceBySlug(mounted.workspaceSlug);
+      if (workspace === undefined) {
+        throw new Error(
+          `mounted workspace ${
+            JSON.stringify(mounted.workspaceSlug)
+          } is no longer registered`,
+        );
+      }
+      info = this.workspaceInfo(workspace);
+    } else {
+      info = this.workspaceInfo(await this.workspaceForCwd(cwd));
+    }
+    return this.containerBindingForWorkspace(info, container, cwd, signal);
+  }
+  private async containerBindingForWorkspace(
+    info: WorkspaceInfo,
+    container: string,
+    workingCwd: unknown,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceBinding> {
+    const { slug } = info;
     const key = `${slug}:${container}`;
     let entry = await this.resolveContainerBinding(
       slug,
@@ -359,7 +542,7 @@ export class WorkspaceResolver {
         mounts: entry.mounts,
       };
     }
-    const session = defaultCwdOf(cwd);
+    const session = defaultCwdOf(workingCwd);
     const binding = {
       ...entry.binding,
       mounts: entry.mounts,

@@ -3,7 +3,40 @@
 // SPDX-License-Identifier: MIT
 
 import { EventEmitter } from "node:events";
+import { Context } from "@deepseek-ai/cordis";
+import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
 import { createFilesystemProvider } from "./index.js";
+import { runInToolExecution } from "./tool-execution.js";
+
+export function createHostFs(cwd = process.cwd()): LocalFileSystem {
+  const ctx = new Context();
+  return new LocalFileSystem(ctx.isolate("fs"), {
+    cwd,
+    diffBasisMaxBytes: 10 * 1024 * 1024,
+  });
+}
+
+// guestProvider routes resolve/lstat/watch through a tool-execution scope so
+// tests exercise the container branch of the provider.
+export function guestProvider(resolver: any): any {
+  const provider = createFilesystemProvider(resolver, {
+    hostFs: createHostFs(),
+  });
+  const run = <T>(operation: () => Promise<T>): Promise<T> =>
+    runInToolExecution({ sessionId: "test-session" }, operation);
+  return {
+    ...provider,
+    resolve: (path: string, opts?: any) =>
+      run(() => provider.resolve(path, opts)),
+    lstat: (path: string, opts?: any, signal?: AbortSignal) =>
+      run(() => provider.lstat(path, opts, signal)),
+    watch: (
+      target: any,
+      changed: (error?: Error) => void,
+      signal?: AbortSignal,
+    ) => run(() => provider.watch(target, changed, signal)),
+  };
+}
 
 // WORKSPACE_ID is a valid workspace id: slugs are UUIDs, and the pod/container
 // names are derived from one.
@@ -77,12 +110,17 @@ export class FakeTerminalCall extends EventEmitter {
   }
 }
 
-export const fakeTerminalResolver = (fake: FakeTerminalCall): any => ({
-  resolveForPath: async () => ({
+export const fakeTerminalResolver = (fake: FakeTerminalCall): any => {
+  const binding = {
     guest: { terminal: () => fake },
     token: "t",
-  }),
-});
+  };
+  return {
+    resolve: async () => binding,
+    resolveForPath: async () => binding,
+    resolveSession: async () => binding,
+  };
+};
 
 export const stubResolver = {
   resolve: async () => ({ kind: "binding" }),
@@ -298,6 +336,7 @@ export function guestFileRecorder(content = "hello", exists = true) {
   const binding = { guest, token: "t", socket: "/run/x.sock" };
   const resolver = {
     resolve: async () => binding,
+    resolveSession: async () => binding,
     containerBinding: async () => binding,
     resolveForPath: async () => binding,
   };
@@ -311,7 +350,7 @@ export function guestFileRecorder(content = "hello", exists = true) {
 export function fakeToolContext(resolver: any): any {
   const observed: { target: any; observation: any }[] = [];
   return {
-    fs: createFilesystemProvider(resolver),
+    fs: createFilesystemProvider(resolver, { hostFs: createHostFs() }),
     observed,
     async waterfall(
       _name: string,
@@ -448,9 +487,9 @@ export function fakeGuest(source: Buffer) {
 }
 
 export function providerFor(guest: unknown) {
-  return createFilesystemProvider({
+  return guestProvider({
     resolveForPath: async () => ({ guest, token: "t" }),
-  } as any);
+  });
 }
 
 // A fake guest for the text/byte provider methods: a stat result, a one-chunk
@@ -498,9 +537,9 @@ export function editGuest(
 }
 
 export function editProvider(binding: unknown) {
-  return createFilesystemProvider({
+  return guestProvider({
     resolveForPath: async () => binding,
-  } as any);
+  });
 }
 
 // The guest Exec bidi stream the subprocess provider drives, with the

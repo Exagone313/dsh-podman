@@ -21,9 +21,37 @@ import {
   workspaceSlug,
 } from "./workspace-binding.js";
 import { VERSION } from "./generated/version.js";
+import { runInToolExecution } from "./tool-execution.js";
 
 const SLUG = "2c573001-4171-4900-904b-12a5cc02737a";
 const SLUG_SUB = "3d684112-5282-4a11-a15c-23b6dd13848b";
+
+function workspaceRecord(id: string, path: string, env = `env-${id}`) {
+  return { id, defaultEnvironmentId: env, path };
+}
+function registryFor(workspaces: any[], overrides: any = {}) {
+  const dirs = new Map(
+    workspaces.map((
+      workspace,
+    ) => [workspace.defaultEnvironmentId, workspace.path]),
+  );
+  return {
+    ...overrides,
+    environments: {
+      mainDirectory: (id: string) => {
+        const directory = dirs.get(id);
+        if (directory === undefined) {
+          throw new Error(`unknown environment ${JSON.stringify(id)}`);
+        }
+        return directory;
+      },
+    },
+  };
+}
+function teamRegistry(overrides: any = {}) {
+  const team = workspaceRecord(SLUG, "/projects/team");
+  return registryFor([team], { resolveByPath: () => team, ...overrides });
+}
 
 test("normalizeToolError strips the prefix only for a gRPC status", () => {
   const statusError: any = Object.assign(new Error("5 NOT_FOUND: missing"), {
@@ -343,7 +371,7 @@ test("the auto-created workspace mount stays read-write", async () => {
         projectsRoot: "/projects",
         controlToken: "",
       },
-      { resolveByPath: () => ({ id: SLUG, path: "/projects/team" }) } as any,
+      teamRegistry() as any,
     );
     await resolver.resolve("/projects/team");
     assert.equal(createRequests.length, 1);
@@ -367,7 +395,7 @@ test("resolve exposes the session directory as the default cwd", async () => {
         projectsRoot: "/projects",
         controlToken: "",
       },
-      { resolveByPath: () => ({ id: SLUG, path: "/projects/team" }) } as any,
+      teamRegistry() as any,
     );
     const binding = await resolver.resolve("/projects/team");
     assert.equal(binding.defaultCwd, "/projects/team");
@@ -390,7 +418,7 @@ test("resolve refreshes a binding whose token the agent rejects", async () => {
         projectsRoot: "/projects",
         controlToken: "",
       },
-      { resolveByPath: () => ({ id: SLUG, path: "/projects/team" }) } as any,
+      teamRegistry() as any,
     );
     const binding = await resolver.resolve("/projects/team");
     assert.equal(binding.token, "tok");
@@ -410,7 +438,7 @@ test("the auto-created workspace seeds the default environment", async () => {
         controlToken: "",
         containerEnv: { GIT_AUTHOR_NAME: "John Doe" },
       },
-      { resolveByPath: () => ({ id: SLUG, path: "/projects/team" }) } as any,
+      teamRegistry() as any,
     );
     await resolver.resolve("/projects/team");
     assert.equal(createRequests.length, 1);
@@ -430,7 +458,7 @@ test("the auto-created workspace omits env without defaults", async () => {
         projectsRoot: "/projects",
         controlToken: "",
       },
-      { resolveByPath: () => ({ id: SLUG, path: "/projects/team" }) } as any,
+      teamRegistry() as any,
     );
     await resolver.resolve("/projects/team");
     assert.deepEqual(createRequests[0].env, {});
@@ -455,7 +483,7 @@ test("containerBinding exposes the session directory only when a project mount c
         projectsRoot: "/projects",
         controlToken: "",
       },
-      { resolveByPath: () => ({ id: SLUG, path: "/projects/team" }) } as any,
+      teamRegistry() as any,
     );
     const binding = await resolver.containerBinding("/projects/team", "db");
     assert.equal(binding.defaultCwd, "/projects/team");
@@ -482,7 +510,7 @@ test("containerBinding exposes the session directory only when a project mount c
         projectsRoot: "/projects",
         controlToken: "",
       },
-      { resolveByPath: () => ({ id: SLUG, path: "/projects/team" }) } as any,
+      teamRegistry() as any,
     );
     const binding = await resolver.containerBinding("/projects/team", "db");
     assert.equal(binding.defaultCwd, undefined);
@@ -509,12 +537,12 @@ test("ptcBinding resolves and caches the shared PTC container without a cwd", as
         projectsRoot: "/projects",
         controlToken: "",
       },
-      {
+      registryFor([workspaceRecord(SLUG, "/projects/team")], {
         // The shared PTC binding must not resolve any workspace from a cwd.
         resolveByPath: () => {
           throw new Error("the PTC binding must not resolve a workspace");
         },
-      } as any,
+      }) as any,
     );
     const first = await resolver.ptcBinding();
     assert.equal(first.token, "tok");
@@ -554,7 +582,7 @@ test("ptcBinding reports a missing shared PTC container", async () => {
         projectsRoot: "/projects",
         controlToken: "",
       },
-      { resolveByPath: () => ({ id: SLUG, path: "/projects/team" }) } as any,
+      teamRegistry() as any,
     );
     await assert.rejects(
       () => resolver.ptcBinding(),
@@ -585,7 +613,7 @@ test("containerBinding re-resolves the mount set after a container mutation", as
         projectsRoot: "/projects",
         controlToken: "",
       },
-      { resolveByPath: () => ({ id: SLUG, path: "/projects/team" }) } as any,
+      teamRegistry() as any,
     );
     const first = await resolver.containerBinding("/projects/team", "db");
     assert.equal(first.defaultCwd, "/projects/team");
@@ -634,7 +662,7 @@ test("removing a workspace drops every cached container binding", async () => {
         projectsRoot: "/projects",
         controlToken: "",
       },
-      { resolveByPath: () => ({ id: SLUG, path: "/projects/team" }) } as any,
+      teamRegistry() as any,
     );
     await resolver.containerBinding("/projects/team", "db");
     rows[0].mounts = [];
@@ -666,7 +694,7 @@ test("containerBinding recreates a container whose agent never answers", async (
         controlToken: "",
         readyTimeoutMs: 50,
       },
-      { resolveByPath: () => ({ id: SLUG, path: "/projects/team" }) } as any,
+      teamRegistry() as any,
     );
     await assert.rejects(() =>
       resolver.containerBinding("/projects/team", "db")
@@ -688,16 +716,22 @@ test("resolveForPath derives the workspace from an absolute path without a cwd",
         projectsRoot: "/projects",
         controlToken: "",
       },
-      {
-        list: () => [
-          { id: SLUG, path: "/projects/team" },
-          { id: SLUG_SUB, path: "/projects/team/sub" },
+      registryFor(
+        [
+          workspaceRecord(SLUG, "/projects/team"),
+          workspaceRecord(SLUG_SUB, "/projects/team/sub"),
         ],
-        resolveByPath: (path: string) =>
-          path === "/projects/team/sub"
-            ? { id: SLUG_SUB, path: "/projects/team/sub" }
-            : { id: SLUG, path: "/projects/team" },
-      } as any,
+        {
+          list: () => [
+            workspaceRecord(SLUG, "/projects/team"),
+            workspaceRecord(SLUG_SUB, "/projects/team/sub"),
+          ],
+          resolveByPath: (path: string) =>
+            path === "/projects/team/sub"
+              ? workspaceRecord(SLUG_SUB, "/projects/team/sub")
+              : workspaceRecord(SLUG, "/projects/team"),
+        },
+      ) as any,
     );
     const binding = await resolver.resolveForPath(
       "/projects/team/sub/AGENTS.md",
@@ -718,10 +752,13 @@ test("resolveForPath rejects paths it cannot map to a workspace", async () => {
       projectsRoot: "/projects",
       controlToken: "",
     },
-    {
-      list: () => [{ id: SLUG, path: "/projects/team" }],
-      resolveByPath: () => undefined,
-    } as any,
+    registryFor(
+      [workspaceRecord(SLUG, "/projects/team")],
+      {
+        list: () => [workspaceRecord(SLUG, "/projects/team")],
+        resolveByPath: () => undefined,
+      },
+    ) as any,
   );
   await assert.rejects(
     () => resolver.resolveForPath("README.md", undefined),
@@ -746,11 +783,11 @@ test("resolve rejects a missing cwd without stringifying it", async () => {
       projectsRoot: "/projects",
       controlToken: "",
     },
-    {
+    registryFor([], {
       resolveByPath: () => {
         throw new Error("resolveByPath must not be called with a missing cwd");
       },
-    } as any,
+    }) as any,
   );
   await assert.rejects(
     () => resolver.resolve(undefined),
@@ -801,12 +838,12 @@ test("resolveSessionDirectory accepts sibling project and volume mounts", async 
         projectsRoot: "/projects",
         controlToken: "",
       },
-      {
+      registryFor([workspaceRecord(SLUG, "/projects/team")], {
         resolveByPath: (path: string) =>
           path === "/projects/team"
-            ? { id: SLUG, path: "/projects/team" }
+            ? workspaceRecord(SLUG, "/projects/team")
             : undefined,
-      } as any,
+      }) as any,
     );
     const sibling = await resolver.resolveSessionDirectory(
       "/projects/team",
@@ -841,7 +878,7 @@ test("mounted cwd cache serves subpaths and clears with the workspace", async ()
       projectsRoot: "/projects",
       controlToken: "",
     },
-    { resolveByPath: () => undefined } as any,
+    registryFor([], { resolveByPath: () => undefined }) as any,
   );
   resolver.recordMountedCwd("/projects/other", {
     defaultCwd: "/projects/other",
@@ -859,5 +896,198 @@ test("mounted cwd cache serves subpaths and clears with the workspace", async ()
   await assert.rejects(
     () => resolver.resolve("/projects/other/src"),
     /no DH workspace/,
+  );
+});
+
+test("tool executions resolve a shared-directory workspace by session", async () => {
+  const control = await startControlServer();
+  try {
+    const team = workspaceRecord(SLUG, "/projects/team");
+    const other = workspaceRecord(SLUG_SUB, "/projects/team");
+    const registry = registryFor([team, other], {
+      list: () => [team, other],
+      findByMainDirectory: async () => [team, other],
+      resolveBySession: (sessionId: string) =>
+        sessionId === "session-a"
+          ? team
+          : sessionId === "session-b"
+          ? other
+          : undefined,
+    });
+    const resolver = new WorkspaceResolver(
+      {
+        socketsRoot: control.socketsRoot,
+        defaultImage: "arch",
+        projectsRoot: "/projects",
+        controlToken: "",
+      },
+      registry,
+    );
+    const binding = await runInToolExecution(
+      { sessionId: "session-b" },
+      () =>
+        resolver.resolveForPath("/projects/team/file.txt", "/projects/team"),
+    );
+    assert.equal(binding.workspaceSlug, SLUG_SUB);
+    assert.equal(binding.defaultCwd, "/projects/team");
+
+    // A tool execution without a session never falls back to the path.
+    await assert.rejects(
+      () =>
+        runInToolExecution(
+          {},
+          () =>
+            resolver.resolveForPath(
+              "/projects/team/file.txt",
+              "/projects/team",
+            ),
+        ),
+      /no session context/,
+    );
+    await assert.rejects(
+      () =>
+        runInToolExecution(
+          { sessionId: "unknown" },
+          () =>
+            resolver.resolveForPath(
+              "/projects/team/file.txt",
+              "/projects/team",
+            ),
+        ),
+      /does not belong to a DH workspace/,
+    );
+    // A path-only container lookup with two owners is ambiguous.
+    await assert.rejects(
+      () => resolver.resolveForPath("/projects/team/file.txt", undefined),
+      /multiple DH workspaces contain path/,
+    );
+    await assert.rejects(
+      () => resolver.resolve("/projects/team"),
+      /multiple DH workspaces share session cwd/,
+    );
+  } finally {
+    control.stop();
+  }
+});
+
+test("a tool execution session takes precedence over the mounted cwd cache", async () => {
+  const control = await startControlServer();
+  try {
+    const team = workspaceRecord(SLUG, "/projects/team");
+    const other = workspaceRecord(SLUG_SUB, "/projects/other");
+    const registry = registryFor([team, other], {
+      list: () => [team, other],
+      resolveBySession: (sessionId: string) =>
+        sessionId === "session-a"
+          ? team
+          : sessionId === "session-b"
+          ? other
+          : undefined,
+    });
+    const resolver = new WorkspaceResolver(
+      {
+        socketsRoot: control.socketsRoot,
+        defaultImage: "arch",
+        projectsRoot: "/projects",
+        controlToken: "",
+      },
+      registry,
+    );
+    resolver.recordMountedCwd("/projects/team", {
+      defaultCwd: "/projects/team",
+      workspaceSlug: SLUG,
+    } as any);
+    const binding = await runInToolExecution(
+      { sessionId: "session-b" },
+      () =>
+        resolver.resolveForPath("/projects/team/file.txt", "/projects/team"),
+    );
+    assert.equal(binding.workspaceSlug, SLUG_SUB);
+    assert.equal(
+      await runInToolExecution(
+        { sessionId: "session-b" },
+        () => resolver.workspaceSlugFor("/projects/team"),
+      ),
+      SLUG_SUB,
+    );
+    // The same session cannot move into the other workspace's directory.
+    await assert.rejects(
+      () =>
+        runInToolExecution(
+          { sessionId: "session-b" },
+          () =>
+            resolver.resolveSessionDirectory(
+              "/projects/other",
+              "/projects/team",
+            ),
+        ),
+      WorkingDirectoryUnreachableError,
+    );
+  } finally {
+    control.stop();
+  }
+});
+
+test("a workspace without a default environment is refused clearly", async () => {
+  const resolver = new WorkspaceResolver(
+    {
+      socketsRoot: "/run/dsh",
+      defaultImage: "arch",
+      projectsRoot: "/projects",
+      controlToken: "",
+    },
+    {
+      resolveByPath: () => ({ id: SLUG }),
+    } as any,
+  );
+  await assert.rejects(
+    () => resolver.resolve("/projects/team"),
+    /has no default environment/,
+  );
+});
+
+test("a workspace environment's extra directories are explicitly unsupported", async () => {
+  const team = workspaceRecord(SLUG, "/projects/team", "env-team");
+  const registry = {
+    ...registryFor([team], { resolveBySession: () => team }),
+    environments: {
+      mainDirectory: () => "/projects/team",
+      require: () => ({
+        id: "env-team",
+        resources: [
+          { kind: "dir", path: "/projects/team" },
+          { kind: "dir", path: "/projects/extra" },
+        ],
+      }),
+    },
+  };
+  const resolver = new WorkspaceResolver(
+    {
+      socketsRoot: "/run/dsh",
+      defaultImage: "arch",
+      projectsRoot: "/projects",
+      controlToken: "",
+    },
+    registry,
+  );
+  await assert.rejects(
+    () =>
+      runInToolExecution(
+        { sessionId: "session-a" },
+        () => resolver.resolveForPath("/projects/extra/file.txt", undefined),
+      ),
+    /not mounted in the workspace container/,
+  );
+  await assert.rejects(
+    () =>
+      runInToolExecution(
+        { sessionId: "session-a" },
+        () =>
+          resolver.resolveSessionDirectory(
+            "/projects/team",
+            "/projects/extra",
+          ),
+      ),
+    /not mounted in the workspace container/,
   );
 });

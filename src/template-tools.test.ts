@@ -68,7 +68,12 @@ async function harness(options: {
   let images = options.images ?? [];
   const resolver: any = {
     registry: {
-      resolveByPath: async () => ({ id: WORKSPACE_ID, path: project }),
+      resolveByPath: async () => ({
+        id: WORKSPACE_ID,
+        defaultEnvironmentId: "env-app",
+        path: project,
+      }),
+      environments: { mainDirectory: () => project },
     },
     getConfig: () => ({
       projectsRoot: root,

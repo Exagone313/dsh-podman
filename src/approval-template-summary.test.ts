@@ -107,8 +107,9 @@ async function harness(
     registry: {
       resolveByPath: async () =>
         options.workspace === undefined
-          ? { id: WORKSPACE_ID, path: project }
+          ? { id: WORKSPACE_ID, defaultEnvironmentId: "env-app", path: project }
           : options.workspace,
+      environments: { mainDirectory: () => project },
     },
     getConfig: () => ({
       projectsRoot: root,

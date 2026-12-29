@@ -37,6 +37,9 @@ export async function handleWorkingDirectoryAccess(
 ): Promise<string> {
   const session = request?.agent?.session;
   if (session === undefined) return next();
+  const sessionId = typeof session?.id === "string" && session.id !== ""
+    ? session.id
+    : undefined;
   const header = session?.header?.cwd;
   if (typeof header !== "string" || header === "") return next();
   const service = ctx?.get?.("workingDirectory");
@@ -53,6 +56,7 @@ export async function handleWorkingDirectoryAccess(
         header,
         current,
         request?.signal,
+        sessionId,
       );
       if (current !== header) resolver.recordMountedCwd(current, binding);
       return next();
@@ -76,6 +80,7 @@ export async function handleWorkingDirectoryAccess(
     header,
     target,
     request.signal,
+    sessionId,
   );
   if (target !== header) resolver.recordMountedCwd(target, binding);
   return next();

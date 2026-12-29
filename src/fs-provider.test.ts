@@ -9,16 +9,19 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import {
+  createHostFs,
   editGuest,
   editProvider,
   fakeGuest,
+  guestProvider,
   providerFor,
   stubResolver,
 } from "./test-support.js";
 import { createFilesystemProvider } from "./index.js";
+import { runInToolExecution } from "./tool-execution.js";
 
 test("filesystem provider resolves absolute safe paths", async () => {
-  const provider = createFilesystemProvider(stubResolver);
+  const provider = guestProvider(stubResolver);
   const target = await provider.resolve("/projects/team/app", { cwd: "/x" });
   assert.equal(target.targetKey, "/projects/team/app");
   assert.equal(target.displayPath, "/projects/team/app");
@@ -27,7 +30,7 @@ test("filesystem provider resolves absolute safe paths", async () => {
 
 test("filesystem provider resolves absolute paths without a cwd", async () => {
   const seen: Array<[string, unknown]> = [];
-  const provider = createFilesystemProvider({
+  const provider = guestProvider({
     resolve: async () => ({ kind: "binding" }),
     resolveForPath: async (path: string, cwd: unknown) => {
       seen.push([path, cwd]);
@@ -41,7 +44,7 @@ test("filesystem provider resolves absolute paths without a cwd", async () => {
 });
 
 test("filesystem provider resolves relative paths against the cwd", async () => {
-  const provider = createFilesystemProvider(stubResolver);
+  const provider = guestProvider(stubResolver);
   const target = await provider.resolve("README.md", {
     cwd: "/projects/team/app",
   });
@@ -51,7 +54,7 @@ test("filesystem provider resolves relative paths against the cwd", async () => 
 });
 
 test("filesystem provider rejects unsafe paths", async () => {
-  const provider = createFilesystemProvider(stubResolver);
+  const provider = guestProvider(stubResolver);
   await assert.rejects(() => provider.resolve("/a/../b"));
   await assert.rejects(() => provider.resolve("/a/b/../../etc"));
   await assert.rejects(() =>
@@ -60,7 +63,7 @@ test("filesystem provider rejects unsafe paths", async () => {
 });
 
 test("filesystem provider collapses aliases of one path to one key", async () => {
-  const provider = createFilesystemProvider(stubResolver);
+  const provider = guestProvider(stubResolver);
   const canonical = "/projects/team/app/README.md";
   const plain = await provider.resolve(canonical, { cwd: "/x" });
   assert.equal(plain.targetKey, canonical);
@@ -83,7 +86,7 @@ test("filesystem provider collapses aliases of one path to one key", async () =>
 });
 
 test("filesystem provider maps targets", () => {
-  const provider = createFilesystemProvider(stubResolver);
+  const provider = guestProvider(stubResolver);
   assert.equal(provider.fileUrl({ targetKey: "/a/b" }), "file:///a/b");
   assert.equal(provider.processPath({ targetKey: "/a/b" }), "/a/b");
   const parent = { targetKey: "/a" };
@@ -95,7 +98,7 @@ test("filesystem provider maps targets", () => {
 
 test("filesystem provider lstat maps entry types without following links", async () => {
   const requests: Record<string, unknown>[] = [];
-  const provider = createFilesystemProvider({
+  const provider = guestProvider({
     resolveForPath: async () => ({
       guest: {
         stat: (
@@ -126,7 +129,7 @@ test("filesystem provider lstat maps entry types without following links", async
 });
 
 test("filesystem provider lstat reports an absent entry as undefined", async () => {
-  const provider = createFilesystemProvider({
+  const provider = guestProvider({
     resolveForPath: async () => ({
       guest: {
         stat: (_request: unknown, _metadata: unknown, callback: Function) =>
@@ -362,7 +365,7 @@ test("filesystem provider editText normalizes line endings for matching", async 
 });
 
 test("filesystem provider maps absolute host paths into the execution world", () => {
-  const provider = createFilesystemProvider({} as any);
+  const provider = guestProvider({});
   assert.equal(
     provider.processPathFromHostPath("/home/u/project/f"),
     "/home/u/project/f",
@@ -372,7 +375,7 @@ test("filesystem provider maps absolute host paths into the execution world", ()
 
 test("filesystem provider listDir returns resolved child targets", async () => {
   const requests: Record<string, unknown>[] = [];
-  const provider = createFilesystemProvider({
+  const provider = guestProvider({
     resolveForPath: async () => ({
       guest: {
         readDir: (
@@ -431,7 +434,7 @@ test("filesystem provider listDir returns resolved child targets", async () => {
 });
 
 test("filesystem provider listDir falls back to the directory bit", async () => {
-  const provider = createFilesystemProvider({
+  const provider = guestProvider({
     resolveForPath: async () => ({
       guest: {
         readDir: (_request: unknown, _metadata: unknown, callback: Function) =>
@@ -564,7 +567,7 @@ test("filesystem provider does not serialise edits of different paths", async ()
 });
 
 test("filesystem provider reports watching as unsupported", async () => {
-  const provider = createFilesystemProvider(stubResolver);
+  const provider = guestProvider(stubResolver);
   const target = await provider.resolve("/projects/team/app", { cwd: "/x" });
   let notified = false;
   await assert.rejects(
@@ -591,7 +594,7 @@ test("filesystem provider reports watching as unsupported", async () => {
   );
 });
 
-// A throwaway projects root for the host-read tests.
+// A throwaway host directory for the host-route tests.
 function tempRoot(prefix: string): string {
   const root = resolve(
     tmpdir(),
@@ -601,173 +604,318 @@ function tempRoot(prefix: string): string {
   return root;
 }
 
-test("filesystem provider reads project skill roots from the host without a cwd", async () => {
-  const root = tempRoot("skill-roots");
-  const bundle = resolve(root, "app/.agents/skills/demo");
-  mkdirSync(resolve(bundle, "scripts"), { recursive: true });
-  writeFileSync(resolve(bundle, "SKILL.md"), "---\nname: demo\n---\n");
-  writeFileSync(resolve(bundle, "scripts/check.sh"), "#!/bin/sh\n");
+test("non-tool filesystem calls always use the DSH host filesystem", async () => {
+  const root = tempRoot("host-route");
+  const file = resolve(root, "app/README.md");
+  mkdirSync(resolve(file, ".."), { recursive: true });
+  writeFileSync(file, "host content");
   const asked: string[] = [];
   const provider = createFilesystemProvider({
     resolveForPath: async (path: string) => {
       asked.push(path);
-      throw new Error("the container route is not expected for a skill root");
+      throw new Error("a non-tool call must not resolve a container");
     },
-  } as any, { projectsRoot: root });
+  } as any, { hostFs: createHostFs(root) });
   try {
-    const skillsRoot = await provider.resolve(
-      resolve(root, "app/.agents/skills"),
-    );
-    assert.equal(skillsRoot.host, true);
-    const bundles = await provider.listDir(skillsRoot);
+    const target = await provider.resolve(file);
+    assert.equal(target.host, true);
+    assert.equal(await provider.readText(target), "host content");
+    const info = await provider.lstat(file);
+    assert.equal(info?.type, "file");
+    assert.match((await provider.stat(target)).version, /^.+/);
+    const entries = await provider.listDir(await provider.resolve(root));
     assert.deepEqual(
-      bundles.map((entry: any) => [entry.name, entry.type]),
-      [["demo", "directory"]],
+      entries.map((entry: any) => [entry.name, entry.target.host]),
+      [["app", true]],
     );
-    assert.equal(bundles[0].target.host, true);
-    const files = await provider.listDir(bundles[0].target);
-    const skill = files.find((entry: any) => entry.name === "SKILL.md");
-    assert.equal(skill.type, "file");
-    assert.match(await provider.readText(skill.target), /name: demo/);
-    assert.match(
-      Buffer.from(await provider.readBytes(skill.target, undefined, 1024))
-        .toString("utf8"),
-      /name: demo/,
-    );
-    const info = await provider.stat(bundles[0].target);
-    assert.equal(info.type, "directory");
-    assert.match(info.version, /^host:/);
     assert.deepEqual(asked, []);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("filesystem provider lstat reads a skill file from the host without a cwd", async () => {
-  const root = tempRoot("skill-lstat");
-  const file = resolve(root, "app/.dsh/skills/demo/SKILL.md");
+test("tool executions always use the container route, never the host", async () => {
+  const root = tempRoot("tool-route");
+  const file = resolve(root, "app/README.md");
   mkdirSync(resolve(file, ".."), { recursive: true });
-  writeFileSync(file, "---\nname: demo\n---\n");
-  const provider = createFilesystemProvider(stubResolver, {
-    projectsRoot: root,
-  });
-  try {
-    const info = await provider.lstat(file);
-    assert.equal(info.type, "file");
-    assert.match(info.version, /^host:/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("filesystem provider keeps the container route when a cwd is given", async () => {
+  writeFileSync(file, "host content");
   const asked: string[] = [];
+  const hostFs = {
+    resolve: async () => {
+      throw new Error("a tool call must not touch the host filesystem");
+    },
+  } as any;
   const provider = createFilesystemProvider({
     resolveForPath: async (path: string) => {
       asked.push(path);
       return { kind: "binding" };
     },
-  } as any, { projectsRoot: "/projects" });
-  const target = await provider.resolve(
-    "/projects/app/.agents/skills/demo/SKILL.md",
-    { cwd: "/projects/app" },
+  } as any, { hostFs });
+  const target = await runInToolExecution(
+    { sessionId: "session-1" },
+    () => provider.resolve(file, { cwd: root }),
   );
   assert.equal(target.host, undefined);
   assert.deepEqual(target.binding, { kind: "binding" });
-  assert.deepEqual(asked, ["/projects/app/.agents/skills/demo/SKILL.md"]);
+  assert.deepEqual(asked, [file]);
 });
 
-test("filesystem provider leaves cwd-less paths outside skill roots alone", async () => {
-  const asked: string[] = [];
-  const provider = createFilesystemProvider({
-    resolveForPath: async (path: string) => {
-      asked.push(path);
-      return { kind: "binding" };
-    },
-  } as any, { projectsRoot: "/projects" });
-  const target = await provider.resolve("/projects/app/README.md");
-  assert.equal(target.host, undefined);
-  assert.deepEqual(asked, ["/projects/app/README.md"]);
-});
-
-test("filesystem provider refuses to mutate a host skill root", async () => {
-  const root = tempRoot("skill-read-only");
-  const file = resolve(root, "app/.dsh/skills/demo/SKILL.md");
+test("a host target cannot be used from a tool execution", async () => {
+  const root = tempRoot("host-target-tool");
+  const file = resolve(root, "app/README.md");
   mkdirSync(resolve(file, ".."), { recursive: true });
-  writeFileSync(file, "---\nname: demo\n---\n");
-  const provider = createFilesystemProvider(stubResolver, {
-    projectsRoot: root,
+  writeFileSync(file, "host content");
+  const provider = createFilesystemProvider({} as any, {
+    hostFs: createHostFs(root),
   });
   try {
     const target = await provider.resolve(file);
+    assert.equal(target.host, true);
     const refused = (error: any) => error.code === "FS_PERMISSION_DENIED";
-    await assert.rejects(() => provider.writeText(target, "x"), refused);
     await assert.rejects(
-      () => provider.editText(target, { oldString: "a", newString: "b" }),
+      () =>
+        runInToolExecution(
+          { sessionId: "session-1" },
+          () => provider.readText(target),
+        ),
       refused,
     );
-    await assert.rejects(() => provider.mkdir(target), refused);
-    await assert.rejects(() => provider.remove(target), refused);
+    await assert.rejects(
+      () =>
+        runInToolExecution(
+          { sessionId: "session-1" },
+          () => provider.writeText(target, "x"),
+        ),
+      refused,
+    );
+    await assert.rejects(
+      () =>
+        runInToolExecution(
+          { sessionId: "session-1" },
+          () =>
+            provider.editText(target, { oldString: "host", newString: "x" }),
+        ),
+      refused,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("filesystem provider reads user skill roots from the host without a cwd", async () => {
-  const home = tempRoot("user-skill-roots");
-  const dshHome = resolve(home, ".dsh");
-  const agentsHome = resolve(home, ".agents");
-  const bundle = resolve(agentsHome, "skills/demo");
-  mkdirSync(resolve(bundle, "scripts"), { recursive: true });
-  mkdirSync(resolve(dshHome, "skills"), { recursive: true });
-  writeFileSync(resolve(bundle, "SKILL.md"), "---\nname: demo\n---\n");
-  writeFileSync(resolve(bundle, "scripts/check.sh"), "#!/bin/sh\n");
-  writeFileSync(resolve(dshHome, "skills/user.md"), "---\nname: user\n---\n");
-  const asked: string[] = [];
-  const provider = createFilesystemProvider({
-    resolveForPath: async (path: string) => {
-      asked.push(path);
-      throw new Error("the container route is not expected for a skill root");
-    },
-  } as any, { dshHome, agentsHome });
+test("a host target delegates mutations to the DSH host filesystem", async () => {
+  const root = tempRoot("host-write");
+  const file = resolve(root, "file.txt");
+  writeFileSync(file, "before");
+  const provider = createFilesystemProvider({} as any, {
+    hostFs: createHostFs(root),
+  });
   try {
-    const skillsRoot = await provider.resolve(resolve(agentsHome, "skills"));
-    assert.equal(skillsRoot.host, true);
-    const bundles = await provider.listDir(skillsRoot);
-    assert.deepEqual(
-      bundles.map((entry: any) => [entry.name, entry.type]),
-      [["demo", "directory"]],
-    );
-    const files = await provider.listDir(bundles[0].target);
-    const skill = files.find((entry: any) => entry.name === "SKILL.md");
-    assert.match(await provider.readText(skill.target), /name: demo/);
-    const userSkill = await provider.resolve(
-      resolve(dshHome, "skills/user.md"),
-    );
-    assert.equal(userSkill.host, true);
-    assert.match(await provider.readText(userSkill), /name: user/);
-    assert.deepEqual(asked, []);
+    const target = await provider.resolve(file);
+    await provider.writeText(target, "after");
+    const edited = await provider.editText(target, {
+      oldString: "after",
+      newString: "final",
+      replaceAll: false,
+    });
+    assert.equal(edited.after, "final");
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("filesystem provider keeps the container route for a user root when a cwd is given", async () => {
-  const asked: string[] = [];
-  const provider = createFilesystemProvider({
-    resolveForPath: async (path: string) => {
-      asked.push(path);
-      return { kind: "binding" };
+test("an ungrouped tool execution fails without touching the host filesystem", async () => {
+  let hostTouched = false;
+  const hostFs = {
+    resolve: async () => {
+      hostTouched = true;
+      throw new Error("the host filesystem must not be used by a tool");
     },
-  } as any, {
-    dshHome: "/home/user/.dsh",
-    agentsHome: "/home/user/.agents",
+  } as any;
+  const provider = createFilesystemProvider({
+    resolveForPath: async () => {
+      throw new Error("session does not belong to a DH workspace");
+    },
+  } as any, { hostFs });
+  const root = tempRoot("ungrouped-tool");
+  const file = resolve(root, "file.txt");
+  writeFileSync(file, "content");
+  try {
+    await assert.rejects(
+      () =>
+        runInToolExecution(
+          { sessionId: "session-1" },
+          () => provider.resolve(file),
+        ),
+      /does not belong to a DH workspace/,
+    );
+    await assert.rejects(
+      () => runInToolExecution({}, () => provider.resolve(file)),
+      /does not belong to a DH workspace|no session context/,
+    );
+    await assert.rejects(
+      () => runInToolExecution({}, () => provider.lstat(file)),
+      /does not belong to a DH workspace|no session context/,
+    );
+    assert.equal(hostTouched, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("non-tool watch delegates to the host filesystem", async () => {
+  let watched: any;
+  const hostFs = {
+    resolve: async () => ({
+      targetKey: "/host/file",
+      displayPath: "/host/file",
+    }),
+    watch: async (target: any, _changed: any, signal: AbortSignal) => {
+      watched = { target, signal };
+      return async () => {};
+    },
+  } as any;
+  const provider = createFilesystemProvider({} as any, { hostFs });
+  const target = await provider.resolve("/host/file");
+  const controller = new AbortController();
+  const close = await provider.watch(target, () => {}, controller.signal);
+  assert.equal(watched.target.targetKey, "/host/file");
+  assert.equal(watched.signal, controller.signal);
+  await close();
+});
+
+test("host targets delegate the rc.1 patch, delete, move and writeBytes methods", async () => {
+  const root = tempRoot("host-new-methods");
+  const patchFile = resolve(root, "patch.txt");
+  writeFileSync(patchFile, "a\nb\nc\n");
+  const provider = createFilesystemProvider({} as any, {
+    hostFs: createHostFs(root),
   });
-  const target = await provider.resolve(
-    "/home/user/.agents/skills/demo/SKILL.md",
-    { cwd: "/projects/app" },
+  try {
+    const target = await provider.resolve(patchFile);
+    const patched = await provider.patchText(target, [
+      { lineNumber: 2, oldLines: ["b"], newLines: ["B"], isEndOfFile: false },
+    ]);
+    assert.equal(patched.before, "a\nb\nc\n");
+    assert.equal(patched.after, "a\nB\nc\n");
+
+    const bytesFile = resolve(root, "bytes.bin");
+    const bytesTarget = await provider.resolve(bytesFile);
+    await provider.writeBytes(bytesTarget, new Uint8Array([0, 1, 2]));
+    assert.deepEqual(
+      [...(await provider.readBytes(bytesTarget, undefined, 16))],
+      [0, 1, 2],
+    );
+
+    const moveSource = resolve(root, "move-source.txt");
+    writeFileSync(moveSource, "moved\n");
+    const source = await provider.resolve(moveSource);
+    const destination = await provider.resolve(resolve(root, "move-dest.txt"));
+    const moved = await provider.moveFile(source, destination, {});
+    assert.equal(moved.sourceDeleted, true);
+    assert.equal(moved.destination.after, "moved\n");
+
+    const deleted = await provider.deleteFile(
+      await provider.resolve(bytesFile),
+    );
+    assert.equal(deleted.before, null);
+    assert.equal(await provider.stat(bytesTarget), undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function memoryGuest(initial: Record<string, string>) {
+  const files = new Map<string, Buffer>(
+    Object.entries(initial).map(([path, content]) => [
+      path,
+      Buffer.from(content),
+    ]),
   );
-  assert.equal(target.host, undefined);
-  assert.deepEqual(target.binding, { kind: "binding" });
-  assert.deepEqual(asked, ["/home/user/.agents/skills/demo/SKILL.md"]);
+  return {
+    files,
+    guest: {
+      stat: (request: any, _metadata: any, callback: Function) => {
+        const content = files.get(request.path);
+        callback(
+          null,
+          content === undefined ? { exists: false } : {
+            exists: true,
+            isDir: false,
+            isSymlink: false,
+            size: String(content.length),
+            mode: "-rw-r--r--",
+            modifiedAt: "t",
+          },
+        );
+      },
+      readFile: (request: any) => {
+        const content = files.get(request.path) ?? Buffer.alloc(0);
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { data: content };
+          },
+        };
+      },
+      writeFile: (_metadata: any, _options: any, callback: Function) => {
+        let path = "";
+        const chunks: Buffer[] = [];
+        return {
+          write(message: any) {
+            if (message?.start?.path) path = message.start.path;
+            if (message?.dataChunk) chunks.push(Buffer.from(message.dataChunk));
+          },
+          end() {
+            files.set(path, Buffer.concat(chunks));
+            callback(null, { bytesWritten: Buffer.concat(chunks).length });
+          },
+        };
+      },
+      delete: (request: any, _metadata: any, callback: Function) => {
+        files.delete(request.path);
+        callback(null, {});
+      },
+    },
+  };
+}
+
+test("guest targets implement the rc.1 patch, delete, move and writeBytes methods", async () => {
+  const state = memoryGuest({
+    "/w/patch.txt": "a\nb\nc\n",
+    "/w/move.txt": "x\ny\n",
+    "/w/delete.txt": "bye\n",
+  });
+  const provider = guestProvider({
+    resolveForPath: async () => ({ guest: state.guest, token: "t" }),
+  });
+  const patchTarget = await provider.resolve("/w/patch.txt");
+  const patched = await provider.patchText(patchTarget, [
+    { lineNumber: 2, oldLines: ["b"], newLines: ["B"], isEndOfFile: false },
+  ]);
+  assert.equal(patched.before, "a\nb\nc\n");
+  assert.equal(patched.after, "a\nB\nc\n");
+  assert.equal(
+    state.files.get("/w/patch.txt")?.toString("utf8"),
+    "a\nB\nc\n",
+  );
+
+  const source = await provider.resolve("/w/move.txt");
+  const destination = await provider.resolve("/w/moved.txt");
+  const moved = await provider.moveFile(source, destination, {});
+  assert.equal(moved.sourceDeleted, true);
+  assert.equal(moved.destination.after, "x\ny\n");
+  assert.equal(moved.sourceBefore, "x\ny\n");
+  assert.equal(state.files.has("/w/move.txt"), false);
+  assert.equal(state.files.get("/w/moved.txt")?.toString("utf8"), "x\ny\n");
+
+  const deleted = await provider.deleteFile(
+    await provider.resolve("/w/delete.txt"),
+  );
+  assert.equal(deleted.before, "bye\n");
+  assert.equal(state.files.has("/w/delete.txt"), false);
+
+  const binaryTarget = await provider.resolve("/w/bytes.bin");
+  const binary = new Uint8Array([0, 255, 7]);
+  const written = await provider.writeBytes(binaryTarget, binary);
+  assert.equal(written.operation, "create");
+  assert.deepEqual([...state.files.get("/w/bytes.bin")!], [0, 255, 7]);
 });

@@ -27,6 +27,7 @@ test("container_path_set command persists the list and pushes it to the guest", 
     getConfig: () => ({}),
     setConfig: () => {},
     resolve: async () => binding,
+    resolveWorkspaceBySlug: async () => binding,
     containerBinding: async () => binding,
     async control(method: string, request: unknown) {
       calls.push([method, request]);
@@ -37,7 +38,12 @@ test("container_path_set command persists the list and pushes it to the guest", 
     },
   };
   await installCardCommandDriver(fakeContext(scope), resolver, {
-    list: () => [{ id: WORKSPACE_ID, path: "/projects/team" }],
+    list: () => [{
+      id: WORKSPACE_ID,
+      defaultEnvironmentId: "env-team",
+      path: "/projects/team",
+    }],
+    environments: { mainDirectory: () => "/projects/team" },
   });
   await scope.update({});
   await new Promise((resolve) => setImmediate(resolve));

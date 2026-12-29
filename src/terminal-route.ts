@@ -21,6 +21,7 @@ import {
 import { discoverShells } from "./terminal-shells.js";
 import { type TerminalSessions } from "./terminal-sessions.js";
 import { type WorkspaceResolver, workspaceSlug } from "./workspace-binding.js";
+import { workspaceDirectory } from "./workspace-environment.js";
 
 const MIN_COLS = 2;
 const MAX_COLS = 500;
@@ -92,6 +93,33 @@ function projectNameOf(projectsRoot: string, path: string): string {
     : path;
 }
 
+// workspaceSlugByProjectName resolves an explicitly requested workspace by its
+// project name. A shared main directory makes the name ambiguous; the session's
+// own workspace is always selected by session id instead.
+function workspaceSlugByProjectName(
+  workspaceRegistry: any,
+  projectsRoot: string,
+  projectName: string,
+): string {
+  const matches = (workspaceRegistry?.list?.() ?? []).filter((workspace: any) =>
+    projectNameOf(
+      projectsRoot,
+      workspaceDirectory(workspaceRegistry, workspace),
+    ) === projectName
+  );
+  if (matches.length === 0) {
+    throw new Error(`unknown workspace ${JSON.stringify(projectName)}`);
+  }
+  if (matches.length > 1) {
+    throw new Error(
+      `workspace name ${
+        JSON.stringify(projectName)
+      } is ambiguous: multiple workspaces share this directory`,
+    );
+  }
+  return workspaceSlug(matches[0].id);
+}
+
 // The workspace's mirrored path under the projects root, or the session's own
 // effective working directory. A request naming the session's workspace opens
 // in the session working directory, which may be a sibling mount or a
@@ -111,7 +139,7 @@ function workspaceCwd(
   const header = sessionHeaderCwd(ctx, sessionId);
   if (projectName !== "") {
     for (const workspace of workspaceRegistry?.list?.() ?? []) {
-      const path = String(workspace.path ?? "");
+      const path = workspaceDirectory(workspaceRegistry, workspace);
       if (projectNameOf(projectsRoot, path) !== projectName) continue;
       return header !== undefined &&
           projectNameOf(projectsRoot, header) === projectName
@@ -123,11 +151,10 @@ function workspaceCwd(
   return working ?? header;
 }
 
-// The workspace one session runs in, resolved from the session's own working
-// directory: a Session belongs to one workspace, so the client never asks for
-// one. The longest matching registry path wins, which keeps nested workspace
-// roots unambiguous. Everything the client needs about the target comes from
-// here, so the browser never reads harness Session internals.
+// The workspace one session runs in, resolved from the session id it belongs
+// to. The workspace registry accounts sessions by id, so shared directories do
+// not make this ambiguous. Everything the client needs about the target comes
+// from here, so the browser never reads harness Session internals.
 function sessionWorkspace(
   ctx: any,
   workspaceRegistry: any,
@@ -136,19 +163,16 @@ function sessionWorkspace(
 ): TerminalTargetView | undefined {
   const cwd = ctx?.get?.("sessions")?.get?.(sessionId)?.header?.cwd;
   if (typeof cwd !== "string" || cwd === "") return undefined;
-  let best: { path: string; projectName: string; slug: string } | undefined;
-  for (const workspace of workspaceRegistry?.list?.() ?? []) {
-    const path = String(workspace.path ?? "");
-    if (path === "" || (cwd !== path && !cwd.startsWith(`${path}/`))) continue;
-    if (best !== undefined && path.length <= best.path.length) continue;
-    const projectName = path.startsWith(`${projectsRoot}/`)
-      ? path.slice(projectsRoot.length + 1)
-      : path;
-    best = { path, projectName, slug: workspaceSlug(workspace.id) };
+  if (typeof workspaceRegistry?.resolveBySession !== "function") {
+    return undefined;
   }
-  return best === undefined
-    ? undefined
-    : { workspace: best.projectName, workspaceSlug: best.slug };
+  const workspace = workspaceRegistry.resolveBySession(sessionId);
+  if (workspace === undefined) return undefined;
+  const path = workspaceDirectory(workspaceRegistry, workspace);
+  const projectName = path.startsWith(`${projectsRoot}/`)
+    ? path.slice(projectsRoot.length + 1)
+    : path;
+  return { workspace: projectName, workspaceSlug: workspaceSlug(workspace.id) };
 }
 
 async function handleTarget(
@@ -215,25 +239,37 @@ function controlOf(body: any): TerminalControl | undefined {
 
 async function bindingFor(
   resolver: WorkspaceResolver,
+  sessionId: string,
+  workspaceSlugValue: string,
   headerCwd: string,
   cwd: string,
   container: string,
   signal: AbortSignal,
 ) {
-  const sessions = resolver as any;
-  if (container === "" || container === "default") {
-    return typeof sessions.resolveSessionDirectory === "function"
-      ? await sessions.resolveSessionDirectory(headerCwd, cwd, signal)
-      : await resolver.resolveForPath(cwd, cwd, signal);
-  }
-  return typeof sessions.containerBindingForSession === "function"
-    ? await sessions.containerBindingForSession(
+  if (sessionId !== "") {
+    if (container === "" || container === "default") {
+      return await resolver.resolveSessionDirectory(
+        headerCwd,
+        cwd,
+        signal,
+        sessionId,
+      );
+    }
+    return await resolver.containerBindingForSession(
       headerCwd,
       cwd,
       container,
       signal,
-    )
-    : await resolver.containerBinding(cwd, container, signal);
+      sessionId,
+    );
+  }
+  // The shells endpoint may query a named workspace before a session id is
+  // present; the workspace slug is still an explicit identity.
+  return await resolver.resolveWorkspaceBySlug(
+    workspaceSlugValue,
+    container === "" ? "default" : container,
+    signal,
+  );
 }
 
 async function handleOpen(
@@ -279,18 +315,23 @@ async function handleOpen(
       throw new Error(`unknown workspace ${JSON.stringify(workspace)}`);
     }
     const header = sessionHeaderCwd(ctx, sessionId);
-    const headerCwd = workspace === "" ||
-        (header !== undefined &&
-          projectNameOf(resolver.getConfig().projectsRoot, header) ===
-            workspace)
-      ? header ?? cwd
-      : cwd;
+    const projectsRoot = resolver.getConfig().projectsRoot;
+    const sameSessionWorkspace = workspace === "" ||
+      (header !== undefined &&
+        projectNameOf(projectsRoot, header) === workspace);
+    const explicitWorkspaceSlug = sameSessionWorkspace
+      ? undefined
+      : workspaceSlugByProjectName(workspaceRegistry, projectsRoot, workspace);
+    const headerCwd = sameSessionWorkspace ? header ?? cwd : cwd;
     options = {
       sessionId,
       tabId,
       workspace,
       cwd,
       headerCwd,
+      ...(explicitWorkspaceSlug !== undefined
+        ? { workspaceSlug: explicitWorkspaceSlug }
+        : {}),
       container,
       shell,
       cols,
@@ -384,14 +425,18 @@ async function handleShells(
   }
   try {
     const header = sessionHeaderCwd(ctx, sessionId);
-    const headerCwd = workspace === "" ||
-        (header !== undefined &&
-          projectNameOf(resolver.getConfig().projectsRoot, header) ===
-            workspace)
-      ? header ?? cwd
-      : cwd;
+    const projectsRoot = resolver.getConfig().projectsRoot;
+    const sameSessionWorkspace = sessionId !== "" && (workspace === "" ||
+      (header !== undefined &&
+        projectNameOf(projectsRoot, header) === workspace));
+    const explicitWorkspaceSlug = sameSessionWorkspace
+      ? undefined
+      : workspaceSlugByProjectName(workspaceRegistry, projectsRoot, workspace);
+    const headerCwd = sameSessionWorkspace ? header ?? cwd : cwd;
     const binding = await bindingFor(
       resolver,
+      sameSessionWorkspace ? sessionId : "",
+      explicitWorkspaceSlug ?? workspace,
       headerCwd,
       cwd,
       container,

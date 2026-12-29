@@ -9,6 +9,8 @@
 allowBuilds:
   dprint: true
   esbuild: true
+  # @deepseek-ai/dsh-fs-local uses Koffi for Windows file publication.
+  koffi: true
   protobufjs: true
 
 # pnpm >= 11 also gates every dependency behind a 1-day minimumReleaseAge.

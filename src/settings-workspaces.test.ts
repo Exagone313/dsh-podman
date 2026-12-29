@@ -157,11 +157,13 @@ test("workspace list comes from the dsh registry even without orchestrator state
     list: () => [
       {
         id: WORKSPACE_ID,
+        defaultEnvironmentId: "env-app",
         path: "/projects/team/app",
         title: "app",
         createdAt: "2026-01-01T00:00:00Z",
       },
     ],
+    environments: { mainDirectory: () => "/projects/team/app" },
   };
   const resolver: any = {
     getConfig: () => ({
@@ -195,11 +197,13 @@ test("dsh workspace layers orchestrator container info", async () => {
     list: () => [
       {
         id: WORKSPACE_ID,
+        defaultEnvironmentId: "env-app",
         path: "/projects/team/app",
         title: "app",
         createdAt: "2026-01-01T00:00:00Z",
       },
     ],
+    environments: { mainDirectory: () => "/projects/team/app" },
   };
   const resolver: any = {
     getConfig: () => ({
